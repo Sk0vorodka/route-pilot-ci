@@ -57,6 +57,25 @@ float observedPercent(Observation const& observation) {
     return std::isfinite(observation.progress) ? std::clamp(observation.progress, 0.f, 100.f) : 0.f;
 }
 
+bool searchActive(SearchStatus status) {
+    return status == SearchStatus::Running || status == SearchStatus::Validating;
+}
+
+#ifdef _WIN32
+void pumpWindowMessages() {
+    // Keeps the window and the game's input alive during long search
+    // bursts: without it Windows would gray the game out as "not
+    // responding" while the simulation hogs the main thread.
+    MSG message;
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+}
+#else
+void pumpWindowMessages() {}
+#endif
+
 } // namespace
 
 SolverPopup* SolverPopup::create(GJGameLevel* level) {
@@ -211,8 +230,19 @@ void SolverPopup::startSearch(char const* detail) {
 }
 
 void SolverPopup::pumpSearch() {
-    auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(m_deadline - Clock::now());
-    auto status = m_search->pump(std::min(m_workSlice, remaining));
+    // Turbo: long bursts of simulation with the Windows message queue pumped
+    // between slices. Cocos frames drop to a few per second while searching
+    // (the UI updates then), which is the price of running the main-thread-
+    // bound simulation at full CPU instead of a thin slice per frame.
+    const auto burstEnd = Clock::now() + 250ms;
+    while (m_search && searchActive(m_search->status()) &&
+           Clock::now() < burstEnd && Clock::now() < m_deadline) {
+        auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(m_deadline - Clock::now());
+        m_search->pump(std::min(m_workSlice, remaining));
+        pumpWindowMessages();
+    }
+    if (!m_search) return; // cancelled from inside the burst (Cancel button)
+    auto status = m_search->status();
     m_stats = m_search->stats();
     switch (status) {
         case SearchStatus::Running:

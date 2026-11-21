@@ -508,10 +508,15 @@ void pilot::releaseSession() {
 
 void pilot::ensureMenuAudio() {
     // GD hides the OS cursor whenever a level counts as entered, and the
-    // hidden layer does count. ShowCursor is a counter, so push it back up.
+    // hidden layer does count. 2.2 hides it along paths that cannot be
+    // hooked and does not rely on the ShowCursor counter alone, so force
+    // both the counter and the actual cursor shape back every call.
     // Music side effects are prevented by the audio hooks instead.
 #ifdef _WIN32
     while (ShowCursor(TRUE) < 0) {}
+    if (!GetCursor()) {
+        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    }
 #endif
 }
 

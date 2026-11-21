@@ -12,6 +12,10 @@
 using namespace geode::prelude;
 
 class $modify(RoutePilotLevelInfo, LevelInfoLayer) {
+    struct Fields {
+        bool cursorGuardScheduled = false;
+    };
+
     bool init(GJGameLevel* level, bool challenge) {
         if (!LevelInfoLayer::init(level, challenge)) return false;
         if (!level || challenge) return true;
@@ -30,11 +34,19 @@ class $modify(RoutePilotLevelInfo, LevelInfoLayer) {
         // tearing it down inside a click is what froze the game. The delay
         // lets the enter transition finish first.
         this->scheduleOnce(schedule_selector(RoutePilotLevelInfo::precreateSession), 0.4f);
+        // GD keeps re-hiding the OS cursor along unhookable inlined paths of
+        // the hidden level, so counter it on every frame of the page.
+        if (!m_fields->cursorGuardScheduled) {
+            m_fields->cursorGuardScheduled = true;
+            this->schedule(schedule_selector(RoutePilotLevelInfo::cursorGuard), 0.f);
+        }
     }
 
     void onExit() override {
         pilot::releaseSession();
         pilot::setSessionHost(nullptr);
+        this->unschedule(schedule_selector(RoutePilotLevelInfo::cursorGuard));
+        m_fields->cursorGuardScheduled = false;
         pilot::restoreMenuAudio();
         LevelInfoLayer::onExit();
     }
@@ -48,6 +60,10 @@ class $modify(RoutePilotLevelInfo, LevelInfoLayer) {
             session->quiesce();
             pilot::restoreMenuAudio();
         }
+    }
+
+    void cursorGuard(float) {
+        pilot::ensureMenuAudio();
     }
 
     void addAutoSolveEntry() {
