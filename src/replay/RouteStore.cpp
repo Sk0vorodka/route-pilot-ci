@@ -11,9 +11,11 @@ using namespace geode::prelude;
 namespace pilot {
 namespace {
     std::filesystem::path routePath(GJGameLevel* level) {
-        // Geode 6 returns the Geode asp::fs::Path, which needs an explicit
-        // conversion before mixing it with std::filesystem operations.
-        return Mod::get()->getSaveDir().toStdPath() / (levelFingerprint(level) + ".route.json");
+        // Geode 6 returns asp::fs::Path. Its native() string is the raw OS
+        // form (wide on Windows), which std::filesystem::path accepts
+        // directly; toStdPath is only declared here, not defined.
+        return std::filesystem::path(Mod::get()->getSaveDir().native()) /
+            (levelFingerprint(level) + ".route.json");
     }
 }
 
