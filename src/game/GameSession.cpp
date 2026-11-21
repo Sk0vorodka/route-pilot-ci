@@ -424,10 +424,10 @@ namespace {
     std::string s_sessionFingerprint;
     // The level page registers itself on enter and clears this on exit, so
     // the pointer never outlives the page.
-    CCNode* s_host = nullptr;
+    CCNode* s_pageHost = nullptr;
 }
 
-void pilot::setSessionHost(CCNode* host) { s_host = host; }
+void pilot::setSessionHost(CCNode* host) { s_pageHost = host; }
 
 std::shared_ptr<GameSession> pilot::acquireSession(GJGameLevel* level) {
     if (!level) return nullptr;
@@ -436,12 +436,12 @@ std::shared_ptr<GameSession> pilot::acquireSession(GJGameLevel* level) {
         return s_session;
     }
     releaseSession();
-    if (!s_host) {
+    if (!s_pageHost) {
         log::warn("Route Pilot has no level page to host the simulation.");
         return nullptr;
     }
     auto session = std::make_shared<GameSession>(level);
-    if (!session->begin(s_host)) {
+    if (!session->begin(s_pageHost)) {
         log::warn("Route Pilot could not start the simulation: {}", session->error());
         return nullptr;
     }
