@@ -35,13 +35,19 @@ class $modify(RoutePilotLevelInfo, LevelInfoLayer) {
     void onExit() override {
         pilot::releaseSession();
         pilot::setSessionHost(nullptr);
-        pilot::ensureMenuAudio();
+        pilot::restoreMenuAudio();
         LevelInfoLayer::onExit();
     }
 
     void precreateSession(float) {
         if (!m_level || m_level->m_levelString.empty()) return;
-        (void)pilot::acquireSession(m_level);
+        if (auto session = pilot::acquireSession(m_level)) {
+            // Re-entering the page (for example after closing a replay) runs
+            // the hidden layer's onEnter cascade again: re-quiesce it and
+            // bring the cursor and menu music back.
+            session->quiesce();
+            pilot::restoreMenuAudio();
+        }
     }
 
     void addAutoSolveEntry() {

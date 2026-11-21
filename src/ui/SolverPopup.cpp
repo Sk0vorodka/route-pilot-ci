@@ -283,7 +283,7 @@ void SolverPopup::finish(Phase phase, char const* detail) {
     setPhase(phase, title, detail);
     refreshStats();
     stopSearch();
-    pilot::ensureMenuAudio();
+    pilot::restoreMenuAudio();
 }
 
 void SolverPopup::setPhase(Phase phase, char const* title, char const* detail) {
@@ -348,7 +348,7 @@ void SolverPopup::onClose(CCObject* sender) {
     stopSearch();
     m_session.reset();
     m_verified.reset();
-    pilot::ensureMenuAudio();
+    pilot::restoreMenuAudio();
     Popup::onClose(sender);
 }
 

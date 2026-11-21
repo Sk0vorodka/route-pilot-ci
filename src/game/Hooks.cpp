@@ -8,6 +8,8 @@
 #include <Geode/modify/FMODAudioEngine.hpp>
 #include <Geode/binding/PlayerObject.hpp>
 
+#include <unordered_set>
+
 using namespace geode::prelude;
 using pilot::GameSession;
 
@@ -19,7 +21,7 @@ class $modify(PilotPlayLayer, PlayLayer) {
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         if (auto session = GameSession::owner(this)) {
-            session->onDeath(player);
+            session->onDeath(player, object);
             return;
         }
         PlayLayer::destroyPlayer(player, object);
@@ -101,6 +103,13 @@ class $modify(PilotBaseLayer, GJBaseGameLayer) {
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
     }
 
+    // The hidden layer must never silence the whole engine, including the
+    // menu music outside its own channels.
+    void pauseAudio() {
+        if (GameSession::silent()) return;
+        GJBaseGameLayer::pauseAudio();
+    }
+
     void activateSFXTrigger(SFXTriggerGameObject* object) {
         if (GameSession::silent()) return;
         GJBaseGameLayer::activateSFXTrigger(object);
@@ -176,9 +185,53 @@ class $modify(PilotAudio, FMODAudioEngine) {
         if (GameSession::silent()) return;
         FMODAudioEngine::playMusic(path, loop, fade, channel);
     }
+    // Geometry Dash 2.2 starts level music through these instead of
+    // playMusic, so every entry point needs the same gate.
+    void startMusic(int start, int end, int fadeIn, int fadeOut, bool loop,
+                    int musicID, bool noResume, bool dontReset) {
+        if (GameSession::silent()) return;
+        FMODAudioEngine::startMusic(start, end, fadeIn, fadeOut, loop, musicID, noResume, dontReset);
+    }
+    void loadAndPlayMusic(std::string path, unsigned int time, int musicID) {
+        if (GameSession::silent()) return;
+        FMODAudioEngine::loadAndPlayMusic(path, time, musicID);
+    }
+    void loadMusic(std::string path, float speed, float unknown, float volume,
+                   bool shouldLoop, int musicID, int channelID, bool dontReset) {
+        if (GameSession::silent()) return;
+        FMODAudioEngine::loadMusic(path, speed, unknown, volume, shouldLoop, musicID, channelID, dontReset);
+    }
+    void queueStartMusic(std::string audioFilename, float pitch, float unknown, float volume,
+                         bool loop, int start, int end, int fadeIn, int fadeOut, int musicID,
+                         bool unknown2, int channelID, bool noPrepare, bool dontReset) {
+        if (GameSession::silent()) return;
+        FMODAudioEngine::queueStartMusic(audioFilename, pitch, unknown, volume, loop, start, end,
+            fadeIn, fadeOut, musicID, unknown2, channelID, noPrepare, dontReset);
+    }
+    void stopMusicNotInSet(std::unordered_set<int>& musicIDs) {
+        if (GameSession::silent()) return;
+        FMODAudioEngine::stopMusicNotInSet(musicIDs);
+    }
     int playEffect(std::string path, float speed, float unknown, float volume) {
         if (GameSession::silent()) return 0;
         return FMODAudioEngine::playEffect(path, speed, unknown, volume);
+    }
+    int playEffectAdvanced(std::string path, float speed, float unknown, float volume, float pitch,
+                           bool fastFourierTransform, bool reverb, int startMillis, int endMillis,
+                           int fadeIn, int fadeOut, bool loopEnabled, int effectID, bool override,
+                           bool noPreload, int channelID, int uniqueID, float minInterval, int sfxGroup) {
+        if (GameSession::silent()) return 0;
+        return FMODAudioEngine::playEffectAdvanced(path, speed, unknown, volume, pitch,
+            fastFourierTransform, reverb, startMillis, endMillis, fadeIn, fadeOut, loopEnabled,
+            effectID, override, noPreload, channelID, uniqueID, minInterval, sfxGroup);
+    }
+    int queuePlayEffect(std::string audioFilename, float speed, float unknown, float volume, float pitch,
+                         bool fastFourierTransform, bool reverb, int start, int end, int fadeIn, int fadeOut,
+                         bool loop, int effectID, bool override, int uniqueID, float minInterval, int group) {
+        if (GameSession::silent()) return 0;
+        return FMODAudioEngine::queuePlayEffect(audioFilename, speed, unknown, volume, pitch,
+            fastFourierTransform, reverb, start, end, fadeIn, fadeOut, loop, effectID, override,
+            uniqueID, minInterval, group);
     }
     void stopAllMusic(bool clear) {
         if (GameSession::silent()) return;

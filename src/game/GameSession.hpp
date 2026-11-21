@@ -30,6 +30,9 @@ public:
     void setPresentation(bool visible);
     void releaseInputs();
     void withContext(std::function<void()> const& fn);
+    // Stops the hidden layer from running on its own after the page's
+    // onEnter cascade re-entered it (for example after closing a replay).
+    void quiesce();
 
     PlayLayer* layer() const { return m_layer; }
     GJGameLevel* level() const { return m_level; }
@@ -46,7 +49,7 @@ public:
     static bool injecting();
     static bool constructing();
     void onSetup(PlayLayer* layer);
-    void onDeath(PlayerObject* player);
+    void onDeath(PlayerObject* player, GameObject* object);
     void onComplete();
     bool allowReset() const { return m_allowReset; }
 
@@ -62,6 +65,7 @@ private:
     std::uint64_t m_seed = 0x7152719u;
     std::uint32_t m_tick = 0;
     std::uint8_t m_held = 0;
+    std::uint32_t m_deathLogs = 0;
     bool m_ready = false;
     bool m_dead = false;
     bool m_complete = false;
@@ -85,5 +89,8 @@ void setSessionHost(cocos2d::CCNode* host);
 // Undoes audio side effects the hidden layer's enter/teardown can leave on
 // the global engine (for example a paused menu music channel).
 void ensureMenuAudio();
+// Stronger restore for when the user returns to menus: restart the menu
+// music in case the engine stopped it entirely.
+void restoreMenuAudio();
 
 } // namespace pilot

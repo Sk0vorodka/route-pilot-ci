@@ -195,6 +195,12 @@ bool GameSession::begin(CCNode* host) {
     m_entered = true;
     layer->unscheduleUpdate();
     disableInput();
+    // Entering a hidden level can pause the menu music (pauseAllMusic is
+    // inlined and cannot be hooked), so bring the menu track back right
+    // away. Level music itself is blocked by the audio hooks.
+    if (auto fmod = FMODAudioEngine::get()) {
+        fmod->fadeInMenuMusic();
+    }
     ensureMenuAudio();
     return true;
 }
@@ -203,6 +209,15 @@ void GameSession::onSetup(PlayLayer* layer) {
     if (!m_layer) m_layer = layer;
     sessions[layer] = this;
     m_ready = true;
+}
+
+void GameSession::quiesce() {
+    if (!m_layer) return;
+    // Deliberately outside the audio Context: cocos unschedules from the
+    // scheduler that is current right now, and a page re-enter schedules the
+    // hidden layer's update on the main scheduler.
+    m_layer->unscheduleUpdate();
+    disableInput();
 }
 
 void GameSession::disableInput() {
@@ -222,8 +237,10 @@ void GameSession::disableInput() {
 void GameSession::pumpLoading() {
     if (!m_layer || m_ready) return;
     Context context(*this);
-    m_scheduler->update(TickSeconds);
+    // startGame re-schedules the layer's update, so unschedule it before the
+    // scheduler ticks: the manual update in step() stays the only one.
     m_layer->unscheduleUpdate();
+    m_scheduler->update(TickSeconds);
     disableInput();
 }
 
@@ -266,9 +283,13 @@ bool GameSession::reset() {
     m_layer->unscheduleUpdate();
     m_held = 0;
     m_tick = 0;
+    m_deathLogs = 0;
     applyMask(0, true);
     m_layer->startGame();
     disableInput();
+    auto spawn = observe();
+    log::info("Route Pilot sim spawn: ({:.1f}, {:.1f}) mode {}, progress {:.1f}%.",
+        spawn.x, spawn.y, spawn.mode, spawn.progress);
     ensureMenuAudio();
     return true;
 }
@@ -330,10 +351,11 @@ Observation GameSession::step(std::uint8_t mask) {
     if (!ready() || m_dead || m_complete) return observe();
     Context context(*this);
     applyMask(mask);
-    // The layer update itself drives processCommands. Calling it separately
-    // would consume the queued inputs twice.
-    m_scheduler->update(TickSeconds);
+    // Unschedule before the scheduler ticks: startGame re-schedules the
+    // layer's update, and letting the scheduler run it plus the manual call
+    // below would advance physics twice in one simulation tick.
     m_layer->unscheduleUpdate();
+    m_scheduler->update(TickSeconds);
     m_layer->update(TickSeconds);
     ++m_tick;
     return observe();
@@ -394,7 +416,23 @@ bool GameSession::restore(std::shared_ptr<Snapshot> const& base) {
     return true;
 }
 
-void GameSession::onDeath(PlayerObject* player) {
+void GameSession::onDeath(PlayerObject* player, GameObject* object) {
+    // Log the first deaths of a session with enough detail to diagnose
+    // instant deaths at the spawn without running the game locally.
+    if (m_deathLogs < 3) {
+        ++m_deathLogs;
+        if (object) {
+            log::info("Route Pilot sim death #{} at tick {}: object {} at ({:.1f}, {:.1f}); player ({:.1f}, {:.1f}) mode {}.",
+                m_deathLogs, m_tick, object->m_objectID,
+                object->getPositionX(), object->getPositionY(),
+                player ? player->getPositionX() : 0.f, player ? player->getPositionY() : 0.f,
+                player ? playerMode(player) : 255u);
+        } else {
+            log::info("Route Pilot sim death #{} at tick {}: no kill object; player ({:.1f}, {:.1f}).",
+                m_deathLogs, m_tick,
+                player ? player->getPositionX() : 0.f, player ? player->getPositionY() : 0.f);
+        }
+    }
     m_dead = true;
     m_layer->m_playerDied = true;
     if (player) player->m_isDead = true;
@@ -457,10 +495,20 @@ void pilot::releaseSession() {
 }
 
 void pilot::ensureMenuAudio() {
-    // The hidden layer enters and exits like a real level, and the game can
-    // pause the menu music channel along that path without ever resuming it.
+    // GD hides the OS cursor whenever a level counts as entered, and the
+    // hidden layer does count. ShowCursor is a counter, so push it back up.
+    // Music side effects are prevented by the audio hooks instead.
+#ifdef _WIN32
+    while (ShowCursor(TRUE) < 0) {}
+#endif
+}
+
+void pilot::restoreMenuAudio() {
+    // Called when the user returns to menus: restart the menu music in case
+    // the engine stopped it entirely, and make sure the cursor is back.
+    ensureMenuAudio();
     if (auto fmod = FMODAudioEngine::get()) {
-        fmod->resumeAllMusic();
+        fmod->fadeInMenuMusic();
     }
 }
 
