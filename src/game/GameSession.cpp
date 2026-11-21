@@ -515,7 +515,9 @@ void pilot::ensureMenuAudio() {
 #ifdef _WIN32
     while (ShowCursor(TRUE) < 0) {}
     if (!GetCursor()) {
-        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+        // LoadCursor (not W-suffixed): the game's build is ANSI, so
+        // IDC_ARROW resolves to the char* overload.
+        SetCursor(LoadCursor(nullptr, IDC_ARROW));
     }
 #endif
 }
