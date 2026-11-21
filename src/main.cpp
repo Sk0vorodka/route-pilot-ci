@@ -1,4 +1,5 @@
 #include "ui/SolverPopup.hpp"
+#include "game/GameSession.hpp"
 
 #include <Geode/Enums.hpp>
 #include <Geode/Geode.hpp>
@@ -6,6 +7,7 @@
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
 #include <Geode/binding/FLAlertLayer.hpp>
 #include <Geode/modify/LevelInfoLayer.hpp>
+#include <Geode/ui/BasedButtonSprite.hpp>
 
 using namespace geode::prelude;
 
@@ -16,15 +18,61 @@ class $modify(RoutePilotLevelInfo, LevelInfoLayer) {
         auto type = level->m_levelType;
         if (type != GJLevelType::Saved && type != GJLevelType::SearchResult) return true;
 
+        this->addAutoSolveEntry();
+        return true;
+    }
+
+    void onEnterTransitionDidFinish() override {
+        LevelInfoLayer::onEnterTransitionDidFinish();
+        if (!m_level || m_level->m_levelString.empty()) return;
+        pilot::setSessionHost(this);
+        // Build the hidden simulation while the page is idle. Loading or
+        // tearing it down inside a click is what froze the game. The delay
+        // lets the enter transition finish first.
+        this->scheduleOnce(schedule_selector(RoutePilotLevelInfo::precreateSession), 0.4f);
+    }
+
+    void onExit() override {
+        pilot::releaseSession();
+        pilot::setSessionHost(nullptr);
+        pilot::ensureMenuAudio();
+        LevelInfoLayer::onExit();
+    }
+
+    void precreateSession(float) {
+        if (!m_level || m_level->m_levelString.empty()) return;
+        (void)pilot::acquireSession(m_level);
+    }
+
+    void addAutoSolveEntry() {
+        auto const fallback = [this]() { this->addTextEntry(); };
+        if (!m_playBtnMenu || !m_playSprite) return fallback();
+        auto playButton = m_playSprite->getParent();
+        if (!playButton) return fallback();
+        // The auto difficulty face: GD players already read it as "a level
+        // that plays itself".
+        auto icon = CircleButtonSprite::createWithSpriteFrameName(
+            "difficulty_auto_btn_001.png", .52f, CircleBaseColor::Blue, CircleBaseSize::Medium);
+        if (!icon) return fallback();
+        auto button = CCMenuItemSpriteExtra::create(icon, this, menu_selector(RoutePilotLevelInfo::onAutoSolve));
+        if (!button) return fallback();
+        button->setID("route-pilot-auto-solve");
+        auto const pos = playButton->getPosition();
+        auto const size = playButton->getScaledContentSize();
+        button->setPosition({pos.x + size.width / 2.f + 28.f, pos.y});
+        m_playBtnMenu->addChild(button);
+    }
+
+    void addTextEntry() {
         auto sprite = ButtonSprite::create(
             "Auto Solve", 92, 0, .55f, true, "bigFont.fnt", "GJ_button_02.png", 30.f
         );
-        if (!sprite) return true;
+        if (!sprite) return;
         auto button = CCMenuItemSpriteExtra::create(
             sprite, this, menu_selector(RoutePilotLevelInfo::onAutoSolve)
         );
         auto menu = CCMenu::create();
-        if (!button || !menu) return true;
+        if (!button || !menu) return;
 
         button->setID("route-pilot-auto-solve");
         button->setPosition({0.f, 0.f});
@@ -33,7 +81,6 @@ class $modify(RoutePilotLevelInfo, LevelInfoLayer) {
         menu->setPosition({size.width - 85.f, 25.f});
         menu->addChild(button);
         this->addChild(menu, 10);
-        return true;
     }
 
     void onAutoSolve(CCObject*) {

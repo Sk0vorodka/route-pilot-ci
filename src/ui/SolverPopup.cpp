@@ -107,14 +107,21 @@ bool SolverPopup::init(GJGameLevel* level) {
 }
 
 void SolverPopup::beginAttempt(bool tryCache) {
-    clearSession();
+    // Keep the shared simulation alive across retries; only the search state
+    // resets. The hidden PlayLayer load is far too expensive for a click.
+    if (m_search) {
+        m_search->cancel();
+        m_search.reset();
+    }
+    m_cached.reset();
+    m_verified.reset();
     auto mod = Mod::get();
     m_timeLimit = std::chrono::seconds(std::clamp(mod->getSettingValue<int>("search-seconds"), 10, 3600));
     m_workSlice = std::chrono::milliseconds(std::clamp(mod->getSettingValue<int>("work-ms"), 1, 20));
     m_frontierSize = static_cast<std::size_t>(std::clamp(mod->getSettingValue<int>("frontier-size"), 32, 2048));
     m_cacheRoutes = mod->getSettingValue<bool>("cache-routes");
     m_tryCache = tryCache && m_cacheRoutes;
-    m_verified.reset();
+    m_fingerprint = levelFingerprint(m_level);
     m_stats = {};
     m_started = Clock::now();
     m_deadline = m_started + m_timeLimit;
@@ -151,14 +158,14 @@ void SolverPopup::update(float) {
 
 void SolverPopup::pumpLoading() {
     if (!m_session) {
-        m_fingerprint = levelFingerprint(m_level);
         if (m_tryCache) m_cached = loadRoute(m_level);
-        m_session = std::make_unique<GameSession>(m_level);
-        if (!m_session->begin(this)) {
-            auto error = m_session->error();
-            finish(Phase::Error, error.empty() ? "Could not create the hidden simulation." : error.c_str());
+        m_session = pilot::acquireSession(m_level);
+        if (!m_session) {
+            finish(Phase::Error, "Could not create the hidden simulation.");
             return;
         }
+        log::info("Route Pilot popup attached to the simulation for \"{}\".",
+            m_level->m_levelName);
     }
     m_session->pumpLoading();
     if (!m_session->ready()) {
@@ -192,6 +199,9 @@ void SolverPopup::startSearch(char const* detail) {
     settings.maxWallTime = std::chrono::duration_cast<std::chrono::milliseconds>(m_timeLimit);
     settings.maxSimTicks = 5'000'000;
     settings.maxRunTicks = 432'000;
+    log::info("Route Pilot starts searching \"{}\" (id {}, seed {}, {}, frontier {}).",
+        m_level->m_levelName, m_level->m_levelID, m_seed,
+        layer->m_isPlatformer ? "platformer" : "classic", m_frontierSize);
     m_search = std::make_unique<Search>(*m_session, std::move(settings));
     setPhase(Phase::Searching, "Searching", detail);
 }
@@ -266,10 +276,14 @@ void SolverPopup::acceptRoute(SavedRoute route, bool fromCache) {
 
 void SolverPopup::finish(Phase phase, char const* detail) {
     unscheduleUpdate();
+    const auto elapsed = std::chrono::duration<double>(Clock::now() - m_started).count();
+    log::info("Route Pilot search finished [{}]: best {:.1f}%, explored {}, {} simulated ticks, {:.1f}s.",
+        detail, m_stats.bestProgress, m_stats.explored, m_stats.simulatedTicks, elapsed);
     char const* title = phase == Phase::Solved ? "Solved" : phase == Phase::Limit ? "Limit reached" : "Error";
     setPhase(phase, title, detail);
     refreshStats();
-    clearSession();
+    stopSearch();
+    pilot::ensureMenuAudio();
 }
 
 void SolverPopup::setPhase(Phase phase, char const* title, char const* detail) {
@@ -293,10 +307,9 @@ void SolverPopup::refreshStats() {
     }
 }
 
-void SolverPopup::clearSession() {
+void SolverPopup::stopSearch() {
     if (m_search) m_search->cancel();
     m_search.reset();
-    m_session.reset();
     m_cached.reset();
 }
 
@@ -332,14 +345,17 @@ void SolverPopup::onClose(CCObject* sender) {
     if (m_phase == Phase::Closing) return;
     m_phase = Phase::Closing;
     unscheduleUpdate();
-    clearSession();
+    stopSearch();
+    m_session.reset();
     m_verified.reset();
+    pilot::ensureMenuAudio();
     Popup::onClose(sender);
 }
 
 void SolverPopup::onExit() {
     unscheduleUpdate();
-    clearSession();
+    stopSearch();
+    m_session.reset();
     Popup::onExit();
 }
 

@@ -40,12 +40,12 @@ private:
     void finish(Phase phase, char const* detail);
     void setPhase(Phase phase, char const* title, char const* detail);
     void refreshStats();
-    void clearSession();
+    void stopSearch();
     void onRetry(cocos2d::CCObject*);
     void onPlay(cocos2d::CCObject*);
 
     geode::Ref<GJGameLevel> m_level;
-    std::unique_ptr<GameSession> m_session;
+    std::shared_ptr<GameSession> m_session;
     std::unique_ptr<Search> m_search;
     std::optional<SavedRoute> m_cached;
     std::optional<SavedRoute> m_verified;

@@ -1,5 +1,7 @@
 #include "GameSession.hpp"
+#include "replay/RouteStore.hpp"
 
+#include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/GameManager.hpp>
 #include <Geode/binding/PlayerObject.hpp>
 #include <Geode/binding/PlayerCheckpoint.hpp>
@@ -11,6 +13,8 @@
 #include <Geode/cocos/CCScheduler.h>
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <string>
 #include <unordered_map>
 
 using namespace geode::prelude;
@@ -191,6 +195,7 @@ bool GameSession::begin(CCNode* host) {
     m_entered = true;
     layer->unscheduleUpdate();
     disableInput();
+    ensureMenuAudio();
     return true;
 }
 
@@ -264,6 +269,7 @@ bool GameSession::reset() {
     applyMask(0, true);
     m_layer->startGame();
     disableInput();
+    ensureMenuAudio();
     return true;
 }
 
@@ -408,6 +414,54 @@ void GameSession::setPresentation(bool visible) {
     m_layer->m_isSilent = !visible;
     m_layer->m_skipAudioStep = !visible;
     if (visible) m_layer->updateTestModeLabel();
+}
+
+// Session reuse across popup opens and retries. Creating and destroying a
+// hidden PlayLayer inside a button click is what causes the freeze, so the
+// LevelInfoLayer hooks own the whole lifecycle instead.
+namespace {
+    std::shared_ptr<GameSession> s_session;
+    std::string s_sessionFingerprint;
+    // The level page registers itself on enter and clears this on exit, so
+    // the pointer never outlives the page.
+    CCNode* s_host = nullptr;
+}
+
+void pilot::setSessionHost(CCNode* host) { s_host = host; }
+
+std::shared_ptr<GameSession> pilot::acquireSession(GJGameLevel* level) {
+    if (!level) return nullptr;
+    if (s_session && s_sessionFingerprint == levelFingerprint(level) &&
+        s_session->level() && s_session->layer()) {
+        return s_session;
+    }
+    releaseSession();
+    if (!s_host) {
+        log::warn("Route Pilot has no level page to host the simulation.");
+        return nullptr;
+    }
+    auto session = std::make_shared<GameSession>(level);
+    if (!session->begin(s_host)) {
+        log::warn("Route Pilot could not start the simulation: {}", session->error());
+        return nullptr;
+    }
+    s_sessionFingerprint = levelFingerprint(level);
+    s_session = std::move(session);
+    log::info("Route Pilot simulation ready for fingerprint {}.", s_sessionFingerprint);
+    return s_session;
+}
+
+void pilot::releaseSession() {
+    s_session.reset();
+    s_sessionFingerprint.clear();
+}
+
+void pilot::ensureMenuAudio() {
+    // The hidden layer enters and exits like a real level, and the game can
+    // pause the menu music channel along that path without ever resuming it.
+    if (auto fmod = FMODAudioEngine::get()) {
+        fmod->resumeAllMusic();
+    }
 }
 
 } // namespace pilot

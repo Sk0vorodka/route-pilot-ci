@@ -6,6 +6,9 @@
 #include <Geode/binding/PlayLayer.hpp>
 #include "core/Search.hpp"
 
+#include <memory>
+#include <string>
+
 namespace pilot {
 
 inline constexpr float TickSeconds = 1.f / 240.f;
@@ -72,5 +75,15 @@ private:
     void disableInput();
     void clearTerminal();
 };
+
+// One hidden simulation per level page. The LevelInfoLayer hooks register the
+// page as the host and release the session when it closes, so the expensive
+// PlayLayer load/teardown never runs inside a button click.
+std::shared_ptr<GameSession> acquireSession(GJGameLevel* level);
+void releaseSession();
+void setSessionHost(cocos2d::CCNode* host);
+// Undoes audio side effects the hidden layer's enter/teardown can leave on
+// the global engine (for example a paused menu music channel).
+void ensureMenuAudio();
 
 } // namespace pilot
