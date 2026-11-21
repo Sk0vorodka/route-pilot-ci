@@ -247,31 +247,34 @@ void GameSession::pumpLoading() {
 bool GameSession::ready() const { return m_ready && m_layer && m_layer->m_player1; }
 
 void GameSession::clearTerminal() {
+    // Only the search's own terminal flags. The game's death and start state
+    // (m_playerDied and friends) belongs to the native reset lifecycle: a
+    // delayed native start keeps m_playerDied set until startGameDelayed.
     m_dead = false;
     m_complete = false;
-    m_layer->m_playerDied = false;
-    m_layer->m_hasCompletedLevel = false;
-    m_layer->m_levelEndAnimationStarted = false;
-    m_layer->m_inResetDelay = false;
-    m_layer->m_isPaused = false;
-    m_layer->m_player1->m_isDead = false;
-    if (m_layer->m_player2) m_layer->m_player2->m_isDead = false;
 }
 
 bool GameSession::reset() {
     if (!ready()) return false;
     Context context(*this);
-    m_allowReset = true;
-    m_layer->removeAllCheckpoints();
-    m_layer->m_isPracticeMode = false;
+    // Practice mode is what makes the checkpoint-based snapshots the search
+    // restores from legal. Set before the restart so the native reset sees it.
+    m_layer->m_isPracticeMode = true;
     m_layer->m_isTestMode = true;
     m_layer->m_isSilent = !m_presenting;
     m_layer->m_skipAudioStep = !m_presenting;
+    m_layer->m_randomSeed = m_seed;
+    m_layer->m_recordSeed = m_seed;
+    m_layer->m_replayRandSeed = m_seed;
+    m_allowReset = true;
+    // Native restart: it clears checkpoints, resets the attempt and starts
+    // the game (directly or through its own delayed start). An extra
+    // startGame() after this re-ran the start sequence on an already started
+    // level, tripped the anticheat spike at the spawn and killed every
+    // candidate at tick zero.
     m_layer->resetLevelFromStart();
     m_allowReset = false;
-    clearTerminal();
-    m_layer->m_isPracticeMode = true;
-    m_layer->m_isTestMode = true;
+    m_layer->unscheduleUpdate();
     m_layer->m_randomSeed = m_seed;
     m_layer->m_recordSeed = m_seed;
     m_layer->m_replayRandSeed = m_seed;
@@ -280,12 +283,17 @@ bool GameSession::reset() {
     m_layer->m_queuedButtons.clear();
     m_layer->m_useReplay = false;
     m_layer->m_recordInputs = false;
-    m_layer->unscheduleUpdate();
+    // The native restart can postpone the start behind a short action delay,
+    // during which the player is still flagged dead. Step the scheduler until
+    // the start fires so the search never observes that pre-start window.
+    for (int pump = 0; pump < 120 && m_layer->m_playerDied; ++pump) {
+        m_scheduler->update(TickSeconds);
+    }
+    clearTerminal();
     m_held = 0;
     m_tick = 0;
     m_deathLogs = 0;
     applyMask(0, true);
-    m_layer->startGame();
     disableInput();
     auto spawn = observe();
     log::info("Route Pilot sim spawn: ({:.1f}, {:.1f}) mode {}, progress {:.1f}%.",
@@ -358,6 +366,9 @@ Observation GameSession::step(std::uint8_t mask) {
     m_scheduler->update(TickSeconds);
     m_layer->update(TickSeconds);
     ++m_tick;
+    // The hidden level keeps calling the inlined cursor hide on its native
+    // paths; keep the pointer usable while the simulation runs.
+    ensureMenuAudio();
     return observe();
 }
 
@@ -421,9 +432,10 @@ void GameSession::onDeath(PlayerObject* player, GameObject* object) {
     // instant deaths at the spawn without running the game locally.
     if (m_deathLogs < 3) {
         ++m_deathLogs;
+        auto const anticheat = object && m_layer && object == m_layer->m_anticheatSpike;
         if (object) {
-            log::info("Route Pilot sim death #{} at tick {}: object {} at ({:.1f}, {:.1f}); player ({:.1f}, {:.1f}) mode {}.",
-                m_deathLogs, m_tick, object->m_objectID,
+            log::info("Route Pilot sim death #{} at tick {}: object {}{} at ({:.1f}, {:.1f}); player ({:.1f}, {:.1f}) mode {}.",
+                m_deathLogs, m_tick, object->m_objectID, anticheat ? " (anticheat)" : "",
                 object->getPositionX(), object->getPositionY(),
                 player ? player->getPositionX() : 0.f, player ? player->getPositionY() : 0.f,
                 player ? playerMode(player) : 255u);

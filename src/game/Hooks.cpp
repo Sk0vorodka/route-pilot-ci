@@ -21,7 +21,15 @@ class $modify(PilotPlayLayer, PlayLayer) {
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         if (auto session = GameSession::owner(this)) {
-            session->onDeath(player, object);
+            // Run the native logic first: it early-returns for non-deaths
+            // (the anticheat spike check at the spawn is one), so only a
+            // genuine death may mark the search candidate dead. Marking
+            // before the original ran killed every candidate at tick zero.
+            const bool alreadyDead = m_playerDied || (player && player->m_isDead);
+            PlayLayer::destroyPlayer(player, object);
+            if (!alreadyDead && (m_playerDied || (player && player->m_isDead))) {
+                session->onDeath(player, object);
+            }
             return;
         }
         PlayLayer::destroyPlayer(player, object);

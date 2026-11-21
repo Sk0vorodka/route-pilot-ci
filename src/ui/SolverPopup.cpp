@@ -132,6 +132,10 @@ void SolverPopup::beginAttempt(bool tryCache) {
 
 void SolverPopup::update(float) {
     try {
+        // The hidden layer keeps re-hiding the OS cursor along its native
+        // enter/start paths, which are inlined and cannot be hooked. Push it
+        // back every frame while our popup is on screen.
+        pilot::ensureMenuAudio();
         if (Clock::now() >= m_deadline) {
             if (m_phase == Phase::Loading) {
                 finish(Phase::Error, "The simulation did not finish loading in time.");
