@@ -1,0 +1,120 @@
+#include "RouteStore.hpp"
+#include "game/GameSession.hpp"
+
+#include <Geode/Geode.hpp>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+
+using namespace geode::prelude;
+
+namespace pilot {
+namespace {
+    std::filesystem::path routePath(GJGameLevel* level) {
+        return Mod::get()->getSaveDir() / (levelFingerprint(level) + ".route.json");
+    }
+}
+
+std::string levelFingerprint(GJGameLevel* level) {
+    // This identifies stale cache entries, it is not an authenticity signature.
+    std::uint64_t hash = 14695981039346656037ull;
+    auto add = [&](std::string const& text) {
+        for (unsigned char ch : text) { hash ^= ch; hash *= 1099511628211ull; }
+        hash ^= 0xff;
+        hash *= 1099511628211ull;
+    };
+    add("GD2.2091/Geode6.0.0-beta.1/RoutePilot1/240");
+    add(level->m_levelString);
+    add(std::to_string(level->m_levelVersion));
+    add(std::to_string(level->m_audioTrack));
+    add(std::to_string(level->m_songID));
+    add(std::to_string(level->m_twoPlayerMode));
+    add(std::to_string(level->m_lowDetailModeToggled));
+    std::ostringstream out;
+    out << std::hex << std::setw(16) << std::setfill('0') << hash;
+    return out.str();
+}
+
+std::optional<SavedRoute> loadRoute(GJGameLevel* level) {
+    if (!Mod::get()->getSettingValue<bool>("cache-routes")) return {};
+    try {
+        auto path = routePath(level);
+        std::error_code ec;
+        auto size = std::filesystem::file_size(path, ec);
+        if (ec || size > 16 * 1024 * 1024) return {};
+        std::ifstream stream(path, std::ios::binary);
+        std::string data((std::istreambuf_iterator<char>(stream)), {});
+        auto parsed = matjson::parse(data);
+        if (!parsed) return {};
+        auto const& json = parsed.unwrap();
+        if (json["format"].asInt().unwrapOr(0) != RouteFormat ||
+            json["fingerprint"].asString().unwrapOr("") != levelFingerprint(level) ||
+            json["tick-rate"].asInt().unwrapOr(0) != 240) return {};
+        auto actions = json["actions"].asArray();
+        if (!actions || actions.unwrap().size() > 144000) return {};
+        SavedRoute route;
+        route.fingerprint = levelFingerprint(level);
+        auto seed = json["seed"].asString();
+        if (!seed) return {};
+        route.seed = std::stoull(seed.unwrap());
+        for (auto const& item : actions.unwrap()) {
+            auto mask = item["mask"].asInt().unwrapOr(-1);
+            auto ticks = item["ticks"].asInt().unwrapOr(0);
+            if (mask < 0 || mask > 63 || ticks <= 0 || ticks > 144000) return {};
+            if ((mask & 6) == 6 || (mask & 48) == 48) return {};
+            route.ticks += static_cast<std::uint64_t>(ticks);
+            if (route.ticks > 240ull * 60 * 30) return {};
+            route.actions.push_back({static_cast<std::uint8_t>(mask), static_cast<std::uint32_t>(ticks)});
+        }
+        if (route.actions.empty()) return {};
+        return route;
+    } catch (std::exception const& error) {
+        log::warn("Route cache could not be read: {}", error.what());
+        return {};
+    }
+}
+
+bool saveRoute(GJGameLevel* level, SavedRoute const& route) {
+    if (!Mod::get()->getSettingValue<bool>("cache-routes")) return true;
+    try {
+        auto json = matjson::Value::object();
+        json["format"] = RouteFormat;
+        json["fingerprint"] = levelFingerprint(level);
+        json["tick-rate"] = 240;
+        json["seed"] = std::to_string(route.seed);
+        auto actions = matjson::Value::array();
+        for (auto const& action : route.actions) {
+            auto entry = matjson::Value::object();
+            entry["mask"] = static_cast<int>(action.mask);
+            entry["ticks"] = action.ticks;
+            actions.push(entry);
+        }
+        json["actions"] = actions;
+        auto path = routePath(level);
+        auto temporary = path;
+        temporary += ".tmp";
+        std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
+        stream << json.dump();
+        stream.close();
+        if (!stream) return false;
+        std::error_code ec;
+        std::filesystem::rename(temporary, path, ec);
+        if (ec) {
+            // Windows rename does not replace an existing destination.
+            std::filesystem::remove(path, ec);
+            ec.clear();
+            std::filesystem::rename(temporary, path, ec);
+        }
+        return !ec;
+    } catch (std::exception const& error) {
+        log::warn("Route cache could not be saved: {}", error.what());
+        return false;
+    }
+}
+
+void forgetRoute(GJGameLevel* level) {
+    std::error_code ec;
+    std::filesystem::remove(routePath(level), ec);
+}
+
+} // namespace pilot

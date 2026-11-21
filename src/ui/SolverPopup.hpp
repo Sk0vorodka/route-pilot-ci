@@ -1,0 +1,75 @@
+#pragma once
+
+#include <Geode/ui/Popup.hpp>
+
+#include "replay/ReplayLayer.hpp"
+
+#include <chrono>
+#include <memory>
+#include <optional>
+#include <string>
+
+class ButtonSprite;
+
+namespace geode {
+class ProgressBar;
+}
+
+namespace pilot {
+
+class SolverPopup final : public geode::Popup {
+public:
+    static SolverPopup* create(GJGameLevel* level);
+    ~SolverPopup() override;
+    void onClose(cocos2d::CCObject* sender) override;
+
+private:
+    using Clock = std::chrono::steady_clock;
+    enum class Phase { Loading, Searching, ValidatingCache, ValidatingSearch, Solved, Limit, Error, Closing };
+
+    bool init(GJGameLevel* level);
+    void update(float dt) override;
+    void onExit() override;
+
+    void beginAttempt(bool tryCache);
+    void pumpLoading();
+    void startSearch(char const* detail);
+    void pumpSearch();
+    void pumpCachedRoute();
+    void acceptRoute(SavedRoute route, bool fromCache);
+    void finish(Phase phase, char const* detail);
+    void setPhase(Phase phase, char const* title, char const* detail);
+    void refreshStats();
+    void clearSession();
+    void onRetry(cocos2d::CCObject*);
+    void onPlay(cocos2d::CCObject*);
+
+    geode::Ref<GJGameLevel> m_level;
+    std::unique_ptr<GameSession> m_session;
+    std::unique_ptr<Search> m_search;
+    std::optional<SavedRoute> m_cached;
+    std::optional<SavedRoute> m_verified;
+    RouteCursor m_cursor;
+    Phase m_phase = Phase::Loading;
+    Clock::time_point m_started{};
+    Clock::time_point m_deadline{};
+    std::chrono::milliseconds m_workSlice{8};
+    std::chrono::seconds m_timeLimit{180};
+    std::size_t m_frontierSize = 256;
+    std::uint64_t m_seed = 0x7152719u;
+    std::string m_fingerprint;
+    bool m_tryCache = false;
+    bool m_cacheRoutes = true;
+    SearchStats m_stats;
+
+    cocos2d::CCLabelBMFont* m_phaseLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_detailLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_bestLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_exploredLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_elapsedLabel = nullptr;
+    geode::ProgressBar* m_progress = nullptr;
+    CCMenuItemSpriteExtra* m_retry = nullptr;
+    CCMenuItemSpriteExtra* m_play = nullptr;
+};
+
+} // namespace pilot

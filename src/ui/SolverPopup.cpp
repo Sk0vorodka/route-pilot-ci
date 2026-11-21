@@ -1,0 +1,346 @@
+#include "ui/SolverPopup.hpp"
+
+#include "game/GameSession.hpp"
+
+#include <Geode/Geode.hpp>
+#include <Geode/binding/ButtonSprite.hpp>
+#include <Geode/loader/Loader.hpp>
+#include <Geode/ui/ProgressBar.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <utility>
+
+using namespace geode::prelude;
+using namespace std::chrono_literals;
+
+namespace pilot {
+namespace {
+
+constexpr float PopupWidth = 340.f;
+constexpr float PopupHeight = 216.f;
+constexpr float Center = PopupWidth / 2.f;
+constexpr ccColor3B Accent{110, 233, 255};
+constexpr ccColor3B Muted{213, 224, 239};
+
+CCLabelBMFont* addLabel(CCNode* parent, char const* text, CCPoint position,
+                        float scale, ccColor3B color = {255, 255, 255},
+                        char const* font = "bigFont.fnt") {
+    auto label = CCLabelBMFont::create(text, font);
+    label->setPosition(position);
+    label->setScale(scale);
+    label->setColor(color);
+    parent->addChild(label, 1);
+    return label;
+}
+
+CCMenuItemSpriteExtra* addButton(CCMenu* menu, char const* text, char const* id,
+                                char const* bg, float x, CCObject* target,
+                                SEL_MenuHandler callback) {
+    auto sprite = ButtonSprite::create(text, 84, 0, .54f, true, "bigFont.fnt", bg, 32.f);
+    if (!sprite) return nullptr;
+    auto button = CCMenuItemSpriteExtra::create(sprite, target, callback);
+    if (!button) return nullptr;
+    if (auto disabled = ButtonSprite::create(
+            text, 84, 0, .54f, true, "bigFont.fnt", "GJ_button_04.png", 32.f)) {
+        button->setDisabledImage(disabled);
+    }
+    button->setID(id);
+    button->setPosition({x, 26.f});
+    menu->addChild(button);
+    return button;
+}
+
+float observedPercent(Observation const& observation) {
+    if (observation.complete) return 100.f;
+    return std::isfinite(observation.progress) ? std::clamp(observation.progress, 0.f, 100.f) : 0.f;
+}
+
+} // namespace
+
+SolverPopup* SolverPopup::create(GJGameLevel* level) {
+    auto popup = new SolverPopup;
+    if (popup->init(level)) {
+        popup->autorelease();
+        return popup;
+    }
+    delete popup;
+    return nullptr;
+}
+
+SolverPopup::~SolverPopup() = default;
+
+bool SolverPopup::init(GJGameLevel* level) {
+    if (!level || level->m_levelString.empty() || !Popup::init(PopupWidth, PopupHeight)) return false;
+    m_level = level;
+    setTitle("Route Pilot");
+    setID("route-pilot-solver");
+
+    m_phaseLabel = addLabel(m_mainLayer, "Loading", {Center, 161.f}, .69f, Accent);
+    m_detailLabel = addLabel(m_mainLayer, "", {Center, 141.f}, .75f, Muted, "chatFont.fnt");
+    m_bestLabel = addLabel(m_mainLayer, "Best: 0.0%", {Center, 117.f}, .53f);
+    m_progress = ProgressBar::create(ProgressBar::Style::Solid);
+    if (!m_progress) return false;
+    m_progress->setPosition({Center, 98.f});
+    m_progress->setScaleY(.65f);
+    if (auto width = m_progress->getContentSize().width; width > 0.f) {
+        m_progress->setScaleX(270.f / width);
+    }
+    m_progress->setFillColor(Accent);
+    m_mainLayer->addChild(m_progress, 1);
+
+    m_exploredLabel = addLabel(m_mainLayer, "Explored: 0", {95.f, 76.f}, .78f, Muted, "chatFont.fnt");
+    m_elapsedLabel = addLabel(m_mainLayer, "Elapsed: 0.0 s", {245.f, 76.f}, .78f, Muted, "chatFont.fnt");
+    addLabel(m_mainLayer, "A solution is not guaranteed.", {Center, 56.f}, .75f, Muted, "chatFont.fnt");
+
+    auto cancel = addButton(m_buttonMenu, "Cancel", "route-pilot-cancel", "GJ_button_06.png", 68.f,
+                            this, menu_selector(SolverPopup::onClose));
+    m_retry = addButton(m_buttonMenu, "Retry", "route-pilot-retry", "GJ_button_05.png", Center,
+                        this, menu_selector(SolverPopup::onRetry));
+    m_play = addButton(m_buttonMenu, "Play", "route-pilot-play", "GJ_button_01.png", 272.f,
+                       this, menu_selector(SolverPopup::onPlay));
+    if (!cancel || !m_retry || !m_play) return false;
+
+    beginAttempt(true);
+    return true;
+}
+
+void SolverPopup::beginAttempt(bool tryCache) {
+    clearSession();
+    auto mod = Mod::get();
+    m_timeLimit = std::chrono::seconds(std::clamp(mod->getSettingValue<int>("search-seconds"), 10, 3600));
+    m_workSlice = std::chrono::milliseconds(std::clamp(mod->getSettingValue<int>("work-ms"), 1, 20));
+    m_frontierSize = static_cast<std::size_t>(std::clamp(mod->getSettingValue<int>("frontier-size"), 32, 2048));
+    m_cacheRoutes = mod->getSettingValue<bool>("cache-routes");
+    m_tryCache = tryCache && m_cacheRoutes;
+    m_verified.reset();
+    m_stats = {};
+    m_started = Clock::now();
+    m_deadline = m_started + m_timeLimit;
+    setPhase(Phase::Loading, "Loading", "Preparing the hidden simulation.");
+    refreshStats();
+    scheduleUpdate();
+}
+
+void SolverPopup::update(float) {
+    try {
+        if (Clock::now() >= m_deadline) {
+            if (m_phase == Phase::Loading) {
+                finish(Phase::Error, "The simulation did not finish loading in time.");
+            } else {
+                finish(Phase::Limit, "The time limit expired before a route was verified.");
+            }
+            return;
+        }
+        switch (m_phase) {
+            case Phase::Loading: pumpLoading(); break;
+            case Phase::ValidatingCache: pumpCachedRoute(); break;
+            case Phase::Searching:
+            case Phase::ValidatingSearch: pumpSearch(); break;
+            default: return;
+        }
+        if (m_session) refreshStats();
+    } catch (std::exception const& error) {
+        log::warn("Route Pilot search failed: {}", error.what());
+        finish(Phase::Error, "An unexpected simulation error occurred.");
+    } catch (...) {
+        finish(Phase::Error, "An unexpected simulation error occurred.");
+    }
+}
+
+void SolverPopup::pumpLoading() {
+    if (!m_session) {
+        m_fingerprint = levelFingerprint(m_level);
+        if (m_tryCache) m_cached = loadRoute(m_level);
+        m_session = std::make_unique<GameSession>(m_level);
+        if (!m_session->begin(this)) {
+            auto error = m_session->error();
+            finish(Phase::Error, error.empty() ? "Could not create the hidden simulation." : error.c_str());
+            return;
+        }
+    }
+    m_session->pumpLoading();
+    if (!m_session->ready()) {
+        if (!m_session->error().empty() || Clock::now() - m_started >= 30s) {
+            auto error = m_session->error();
+            finish(Phase::Error, error.empty() ? "The simulation did not finish loading in time." : error.c_str());
+        }
+        return;
+    }
+    if (!m_cached) {
+        startSearch("Trying input sequences in the game simulation.");
+        return;
+    }
+
+    setPhase(Phase::ValidatingCache, "Validating", "Testing the saved route from the start.");
+    if (!m_cursor.reset(*m_session, *m_cached)) {
+        finish(Phase::Error, "Could not reset the simulation to validate the saved route.");
+    }
+}
+
+void SolverPopup::startSearch(char const* detail) {
+    m_session->releaseInputs();
+    m_session->setSeed(m_seed);
+    m_stats = {};
+    SearchSettings settings;
+    auto layer = m_session->layer();
+    settings.platformer = layer->m_isPlatformer;
+    settings.twoPlayer = m_session->level()->m_twoPlayerMode;
+    settings.maxSnapshots = m_frontierSize;
+    settings.beamWidth = std::max<std::size_t>(2, m_frontierSize / settings.progressBuckets);
+    settings.maxWallTime = std::chrono::duration_cast<std::chrono::milliseconds>(m_timeLimit);
+    settings.maxSimTicks = 5'000'000;
+    settings.maxRunTicks = 432'000;
+    m_search = std::make_unique<Search>(*m_session, std::move(settings));
+    setPhase(Phase::Searching, "Searching", detail);
+}
+
+void SolverPopup::pumpSearch() {
+    auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(m_deadline - Clock::now());
+    auto status = m_search->pump(std::min(m_workSlice, remaining));
+    m_stats = m_search->stats();
+    switch (status) {
+        case SearchStatus::Running:
+            break;
+        case SearchStatus::Validating:
+            if (m_phase != Phase::ValidatingSearch) {
+                setPhase(Phase::ValidatingSearch, "Validating", "Replaying the candidate from the start.");
+            }
+            break;
+        case SearchStatus::Solved: {
+            SavedRoute route;
+            route.actions = m_search->solution();
+            route.seed = m_session->seed();
+            route.fingerprint = m_fingerprint;
+            for (auto const& action : route.actions) route.ticks += action.ticks;
+            acceptRoute(std::move(route), false);
+            break;
+        }
+        case SearchStatus::Exhausted:
+            finish(Phase::Limit, "The search ran out of candidates. Try a different seed.");
+            break;
+        case SearchStatus::BudgetExceeded:
+            finish(Phase::Limit, "The search reached its time, tick, or memory limit.");
+            break;
+        case SearchStatus::ValidationFailed:
+            finish(Phase::Error, "The candidate did not finish on a fresh replay.");
+            break;
+        case SearchStatus::SimulatorError: {
+            auto error = m_session->error();
+            finish(Phase::Error, error.empty() ? "The game simulation failed." : error.c_str());
+            break;
+        }
+        case SearchStatus::Cancelled:
+            finish(Phase::Error, "The search was cancelled.");
+            break;
+    }
+}
+
+void SolverPopup::pumpCachedRoute() {
+    auto end = std::min(m_deadline, Clock::now() + m_workSlice);
+    auto status = m_cursor.status(m_cached->actions);
+    while (status == RouteCursor::Status::Running && Clock::now() < end) {
+        status = m_cursor.step(*m_session, m_cached->actions);
+        ++m_stats.simulatedTicks;
+        m_stats.bestProgress = std::max(m_stats.bestProgress, observedPercent(m_cursor.observation()));
+    }
+    if (status == RouteCursor::Status::Complete) {
+        acceptRoute(std::move(*m_cached), true);
+    } else if (status == RouteCursor::Status::Mismatch) {
+        forgetRoute(m_level);
+        m_cached.reset();
+        startSearch("The saved route failed verification. Searching again.");
+    }
+}
+
+void SolverPopup::acceptRoute(SavedRoute route, bool fromCache) {
+    m_stats.bestProgress = 100.f;
+    m_verified.emplace(std::move(route));
+    char const* detail = fromCache ? "Saved route verified. Ready to replay." : "Route verified. Ready to replay.";
+    if (!fromCache && m_cacheRoutes && !saveRoute(m_level, *m_verified)) {
+        detail = "Route verified. The cache could not be saved.";
+    }
+    finish(Phase::Solved, detail);
+}
+
+void SolverPopup::finish(Phase phase, char const* detail) {
+    unscheduleUpdate();
+    char const* title = phase == Phase::Solved ? "Solved" : phase == Phase::Limit ? "Limit reached" : "Error";
+    setPhase(phase, title, detail);
+    refreshStats();
+    clearSession();
+}
+
+void SolverPopup::setPhase(Phase phase, char const* title, char const* detail) {
+    m_phase = phase;
+    m_phaseLabel->setString(title);
+    m_phaseLabel->setColor(phase == Phase::Solved ? ccColor3B{147, 253, 119}
+        : phase == Phase::Error || phase == Phase::Limit ? ccColor3B{255, 185, 120} : Accent);
+    m_detailLabel->setString(detail);
+    m_detailLabel->limitLabelWidth(PopupWidth - 38.f, .75f, .45f);
+    m_retry->setEnabled(phase == Phase::Solved || phase == Phase::Limit || phase == Phase::Error);
+    m_play->setEnabled(phase == Phase::Solved && m_verified.has_value());
+}
+
+void SolverPopup::refreshStats() {
+    auto elapsed = std::chrono::duration<double>(Clock::now() - m_started).count();
+    m_bestLabel->setString(fmt::format("Best: {:.1f}%", m_stats.bestProgress).c_str());
+    m_exploredLabel->setString(fmt::format("Explored: {}", m_stats.explored).c_str());
+    m_elapsedLabel->setString(fmt::format("Elapsed: {:.1f} s", elapsed).c_str());
+    if (m_progress->getProgress() != m_stats.bestProgress) {
+        m_progress->updateProgress(m_stats.bestProgress);
+    }
+}
+
+void SolverPopup::clearSession() {
+    if (m_search) m_search->cancel();
+    m_search.reset();
+    m_session.reset();
+    m_cached.reset();
+}
+
+void SolverPopup::onRetry(CCObject*) {
+    if (m_phase != Phase::Solved && m_phase != Phase::Limit && m_phase != Phase::Error) return;
+    m_seed += 0x9e3779b97f4a7c15ull;
+    beginAttempt(false);
+}
+
+void SolverPopup::onPlay(CCObject* sender) {
+    if (m_phase != Phase::Solved || !m_verified || !m_level) return;
+    Ref<SolverPopup> keepAlive(this);
+    Ref<CCScene> origin(CCDirector::get()->getRunningScene());
+    Ref<GJGameLevel> level(m_level);
+    auto route = *m_verified;
+    onClose(sender);
+    // The touch handler and popup close finish before a new scene enters.
+    queueInMainThread([origin, level, route = std::move(route)]() mutable {
+        auto director = CCDirector::get();
+        if (!origin || director->getRunningScene() != origin.data()) return;
+        auto scene = CCScene::create();
+        auto replay = ReplayLayer::create(level, std::move(route));
+        if (!scene || !replay) {
+            FLAlertLayer::create("Route Pilot", "Could not open the replay.", "OK")->show();
+            return;
+        }
+        scene->addChild(replay);
+        director->pushScene(scene);
+    });
+}
+
+void SolverPopup::onClose(CCObject* sender) {
+    if (m_phase == Phase::Closing) return;
+    m_phase = Phase::Closing;
+    unscheduleUpdate();
+    clearSession();
+    m_verified.reset();
+    Popup::onClose(sender);
+}
+
+void SolverPopup::onExit() {
+    unscheduleUpdate();
+    clearSession();
+    Popup::onExit();
+}
+
+} // namespace pilot

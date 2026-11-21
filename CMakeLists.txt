@@ -6,6 +6,9 @@ option(PILOT_TESTS_ONLY "Build the standalone search tests without the Geode SDK
 add_library(pilot-search STATIC src/core/Search.cpp)
 target_include_directories(pilot-search PUBLIC src)
 target_compile_features(pilot-search PUBLIC cxx_std_20)
+if(WIN32)
+    target_compile_definitions(pilot-search PUBLIC _HAS_ITERATOR_DEBUGGING=0)
+endif()
 
 include(CTest)
 if(BUILD_TESTING OR PILOT_TESTS_ONLY)

@@ -1,4 +1,6 @@
 /build*/
+/.zcode/
+/.v2c/
 /out/
 /tools/
 /downloads/

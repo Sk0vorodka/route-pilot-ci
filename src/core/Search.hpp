@@ -1,0 +1,113 @@
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace pilot {
+
+struct Observation {
+    bool alive = true;
+    bool complete = false;
+    float progress = 0; // Percent, [0, 100]. Used only to order the search.
+    double x = 0, y = 0, vx = 0, vy = 0;
+    std::uint64_t stateKey = 0; // Optional deterministic ordering hint, never state identity.
+    std::uint8_t mode = 0;
+    bool grounded = false;
+    bool dual = false;
+    double x2 = 0, y2 = 0, vx2 = 0, vy2 = 0;
+};
+
+class Snapshot {
+public:
+    virtual ~Snapshot() = default;
+    // Estimate the bytes this snapshot keeps alive, including its own storage.
+    // Return 0 if unavailable. The snapshot count still limits opaque snapshots.
+    virtual std::size_t retainedBytes() const noexcept { return 0; }
+};
+
+class Simulator {
+public:
+    virtual ~Simulator() = default;
+    virtual bool ready() const = 0;
+    virtual bool reset() = 0; // Fresh start, including held inputs and RNG.
+    virtual Observation observe() const = 0;
+    // A snapshot must remain immutable and restorable across all subsequent
+    // steps/restores in this search. Return null on failure.
+    virtual std::shared_ptr<Snapshot> capture() = 0;
+    virtual bool restore(std::shared_ptr<Snapshot> const&) = 0;
+    // Apply the full hold mask for exactly one deterministic engine tick.
+    // Bits 0..5: jump1, left1, right1, jump2, left2, right2.
+    virtual Observation step(std::uint8_t mask) = 0;
+};
+
+struct Action {
+    std::uint8_t mask = 0;
+    std::uint32_t ticks = 0;
+    bool operator==(Action const&) const = default;
+};
+
+using Route = std::vector<Action>;
+
+enum class SearchStatus {
+    Running,
+    Validating,
+    Solved,
+    Exhausted,
+    BudgetExceeded,
+    Cancelled,
+    SimulatorError,
+    ValidationFailed,
+};
+
+struct SearchSettings {
+    bool platformer = false;
+    bool twoPlayer = false; // Independent P2 controls. Shared dual uses false.
+    std::vector<std::uint32_t> actionTicks = {1, 2, 4, 8, 16, 32};
+    std::size_t beamWidth = 12; // Snapshot-bearing states per progress bucket.
+    std::size_t progressBuckets = 16; // Equal bands across [0, 100].
+    std::chrono::milliseconds maxWallTime{30'000}; // Cumulative time inside pump().
+    std::uint64_t maxSimTicks = 250'000; // Search and replay combined.
+    std::size_t maxSnapshots = 256;
+    std::size_t maxMemoryBytes = 128 * 1024 * 1024; // Core storage plus reported snapshot bytes.
+    std::uint32_t maxRunTicks = 120'000; // Per route, measured from reset.
+};
+
+struct SearchStats {
+    float bestProgress = 0;
+    std::uint64_t explored = 0; // Action trajectories tried, including failed ones.
+    std::uint64_t simulatedTicks = 0; // Total calls to Simulator::step().
+    std::size_t liveSnapshots = 0;
+    std::size_t peakSnapshots = 0;
+    std::size_t memoryBytes = 0;
+    std::size_t peakMemoryBytes = 0;
+};
+
+// Drive on the simulator's owning thread. It must outlive Search and must not
+// be used externally during a search. Each adapter call is indivisible, so a
+// slow call can overrun a time slice. Neither zero-sized slice does any work.
+class Search {
+public:
+    explicit Search(Simulator&, SearchSettings = {});
+    ~Search();
+    Search(Search const&) = delete;
+    Search& operator=(Search const&) = delete;
+
+    SearchStatus pump(std::chrono::milliseconds maxSlice);
+    SearchStatus pump(std::size_t tickBudget);
+    void cancel();
+
+    [[nodiscard]] SearchStatus status() const noexcept;
+    [[nodiscard]] SearchStats const& stats() const noexcept;
+    // Published only in Solved, after a fresh reset and a full replay.
+    // An empty route is valid if both resets report completion at tick zero.
+    [[nodiscard]] Route const& solution() const noexcept;
+
+private:
+    class Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace pilot
