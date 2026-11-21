@@ -40,7 +40,9 @@ add_library(RoutePilot SHARED
 )
 target_compile_features(RoutePilot PRIVATE cxx_std_23)
 target_include_directories(RoutePilot PRIVATE src)
-target_link_libraries(RoutePilot PRIVATE pilot-search)
+# setup_geode_mod links geode-sdk with the plain signature, so this must
+# stay plain too: CMake forbids mixing keyword and plain usage per target.
+target_link_libraries(RoutePilot pilot-search)
 if(MSVC)
     target_compile_options(RoutePilot PRIVATE /W4 /permissive- /utf-8)
 endif()
