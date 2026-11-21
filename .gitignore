@@ -1,0 +1,13 @@
+/build*/
+/out/
+/tools/
+/downloads/
+/.private/
+/scripts/github_cli.py
+/artifacts/
+*.geode
+*.dll
+*.pdb
+*.lib
+.env
+.env.*

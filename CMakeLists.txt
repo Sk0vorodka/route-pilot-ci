@@ -1,0 +1,44 @@
+cmake_minimum_required(VERSION 3.25)
+project(RoutePilot VERSION 0.1.0 LANGUAGES CXX)
+
+option(PILOT_TESTS_ONLY "Build the standalone search tests without the Geode SDK" OFF)
+
+add_library(pilot-search STATIC src/core/Search.cpp)
+target_include_directories(pilot-search PUBLIC src)
+target_compile_features(pilot-search PUBLIC cxx_std_20)
+
+include(CTest)
+if(BUILD_TESTING OR PILOT_TESTS_ONLY)
+    add_executable(pilot-search-tests tests/SearchTests.cpp)
+    target_link_libraries(pilot-search-tests PRIVATE pilot-search)
+    add_test(NAME pilot-search COMMAND pilot-search-tests)
+endif()
+
+if(PILOT_TESTS_ONLY)
+    return()
+endif()
+
+if(NOT DEFINED GEODE_SDK)
+    set(GEODE_SDK "$ENV{GEODE_SDK}")
+endif()
+if(NOT EXISTS "${GEODE_SDK}/CMakeLists.txt")
+    message(FATAL_ERROR "Set GEODE_SDK to the Geode 6.0.0-beta.1 SDK directory")
+endif()
+set(GEODE_DONT_INSTALL_MODS ON CACHE BOOL "" FORCE)
+add_subdirectory("${GEODE_SDK}" "${CMAKE_BINARY_DIR}/geode-sdk")
+
+add_library(RoutePilot SHARED
+    src/main.cpp
+    src/game/GameSession.cpp
+    src/game/Hooks.cpp
+    src/replay/RouteStore.cpp
+    src/replay/ReplayLayer.cpp
+    src/ui/SolverPopup.cpp
+)
+target_compile_features(RoutePilot PRIVATE cxx_std_23)
+target_include_directories(RoutePilot PRIVATE src)
+target_link_libraries(RoutePilot PRIVATE pilot-search)
+if(MSVC)
+    target_compile_options(RoutePilot PRIVATE /W4 /permissive- /utf-8)
+endif()
+setup_geode_mod(RoutePilot DONT_INSTALL)

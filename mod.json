@@ -1,0 +1,41 @@
+{
+    "geode": "6.0.0-beta.1",
+    "gd": { "win": "2.2091" },
+    "version": "v0.1.0",
+    "id": "artem.route_pilot",
+    "name": "Route Pilot",
+    "developer": "artem",
+    "description": "Searches for an input route in a hidden game simulation and plays verified routes locally.",
+    "tags": ["offline", "utility", "gameplay"],
+    "settings": {
+        "search-seconds": {
+            "type": "int",
+            "name": "Search time limit",
+            "description": "Maximum seconds per search. You can retry with a higher limit. A solution is never guaranteed.",
+            "default": 180,
+            "min": 10,
+            "max": 3600
+        },
+        "work-ms": {
+            "type": "int",
+            "name": "Calculation per frame",
+            "description": "Milliseconds of work per menu frame. Lower values keep the menu more responsive.",
+            "default": 8,
+            "min": 1,
+            "max": 20
+        },
+        "frontier-size": {
+            "type": "int",
+            "name": "Search frontier size",
+            "description": "Maximum retained alternatives. Larger values use more memory.",
+            "default": 256,
+            "min": 32,
+            "max": 2048
+        },
+        "cache-routes": {
+            "type": "bool",
+            "name": "Remember verified routes",
+            "default": true
+        }
+    }
+}
