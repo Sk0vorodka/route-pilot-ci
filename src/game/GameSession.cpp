@@ -198,8 +198,8 @@ bool GameSession::begin(CCNode* host) {
     // Entering a hidden level can pause the menu music (pauseAllMusic is
     // inlined and cannot be hooked), so bring the menu track back right
     // away. Level music itself is blocked by the audio hooks.
-    if (auto fmod = FMODAudioEngine::get()) {
-        fmod->fadeInMenuMusic();
+    if (auto manager = GameManager::get()) {
+        manager->fadeInMenuMusic();
     }
     ensureMenuAudio();
     return true;
@@ -507,8 +507,8 @@ void pilot::restoreMenuAudio() {
     // Called when the user returns to menus: restart the menu music in case
     // the engine stopped it entirely, and make sure the cursor is back.
     ensureMenuAudio();
-    if (auto fmod = FMODAudioEngine::get()) {
-        fmod->fadeInMenuMusic();
+    if (auto manager = GameManager::get()) {
+        manager->fadeInMenuMusic();
     }
 }
 
