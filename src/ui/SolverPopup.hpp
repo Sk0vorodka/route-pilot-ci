@@ -40,6 +40,7 @@ private:
     void finish(Phase phase, char const* detail);
     void setPhase(Phase phase, char const* title, char const* detail);
     void refreshStats();
+    void keepMenuMusic();
     void stopSearch();
     void onRetry(cocos2d::CCObject*);
     void onPlay(cocos2d::CCObject*);
