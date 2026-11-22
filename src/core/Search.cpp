@@ -415,7 +415,17 @@ private:
     void retain(Node node) {
         auto& bucketSizes = working_->bucketSizes;
         auto& frontier = working_->frontier;
-        if (bucketSizes[node.bucket] >= settings_.beamWidth) {
+        // A static per-band cap starves the search early: until the first
+        // 6.25% every state lands in one band, leaving only beamWidth live
+        // alternatives while the whole snapshot budget stays unused. Spread
+        // the budget over the occupied bands instead.
+        std::size_t occupied = 0;
+        for (auto size : bucketSizes) occupied += size != 0 ? 1 : 0;
+        if (bucketSizes[node.bucket] == 0) ++occupied;
+        auto const bandCap = occupied != 0
+            ? std::max(settings_.beamWidth, settings_.maxSnapshots / occupied)
+            : settings_.beamWidth;
+        if (bucketSizes[node.bucket] >= bandCap) {
             auto victim = worst(node.bucket, true);
             if (!better(node, *victim)) {
                 return;

@@ -56,6 +56,7 @@ private:
     std::chrono::milliseconds m_workSlice{8};
     std::chrono::seconds m_timeLimit{180};
     std::size_t m_frontierSize = 256;
+    std::uint32_t m_warmupFrames = 0;
     std::uint64_t m_seed = 0x7152719u;
     std::string m_fingerprint;
     bool m_tryCache = false;

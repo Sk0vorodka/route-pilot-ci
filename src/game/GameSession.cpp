@@ -136,6 +136,11 @@ GameSession::GameSession(GJGameLevel* level) {
 }
 
 GameSession::~GameSession() {
+    // The hidden layer's init flagged the view as in gameplay and hid the
+    // cursor; its own destructor restores both but can be delayed by
+    // autorelease/Ref keepers, so hand the view back deterministically.
+    setGameplayActive(m_savedGameplayActive);
+    cocosShowCursor(true);
     if (!m_layer) return;
     Context context(*this);
     releaseInputs();
@@ -170,6 +175,9 @@ void GameSession::withContext(std::function<void()> const& fn) {
 bool GameSession::begin(CCNode* host) {
     if (!m_level || !host || m_layer) return false;
     m_host = host;
+    // PlayLayer::init flips the view's gameplay/cursor state; remember the
+    // menu state before that happens so it can be handed back.
+    m_savedGameplayActive = gameplayActiveFlag();
     Context context(*this);
     m_constructing = true;
     auto layer = PlayLayer::create(m_level, false);
@@ -197,11 +205,14 @@ bool GameSession::begin(CCNode* host) {
     disableInput();
     // Entering a hidden level can pause the menu music (pauseAllMusic is
     // inlined and cannot be hooked), so bring the menu track back right
-    // away. Level music itself is blocked by the audio hooks.
+    // away. Level music itself is blocked by the audio hooks. The hidden
+    // init also flagged the view as in gameplay and hid the cursor: hand
+    // both back to the menu page the layer lives on.
     if (auto manager = GameManager::get()) {
         manager->fadeInMenuMusic();
     }
-    ensureMenuAudio();
+    setGameplayActive(m_savedGameplayActive);
+    cocosShowCursor(true);
     return true;
 }
 
@@ -289,6 +300,9 @@ bool GameSession::reset() {
     for (int pump = 0; pump < 120 && m_layer->m_playerDied; ++pump) {
         m_scheduler->update(TickSeconds);
     }
+    if (m_layer->m_playerDied) {
+        log::warn("Route Pilot sim restart did not finish starting within the pump budget.");
+    }
     clearTerminal();
     m_held = 0;
     m_tick = 0;
@@ -298,7 +312,6 @@ bool GameSession::reset() {
     auto spawn = observe();
     log::info("Route Pilot sim spawn: ({:.1f}, {:.1f}) mode {}, progress {:.1f}%.",
         spawn.x, spawn.y, spawn.mode, spawn.progress);
-    ensureMenuAudio();
     return true;
 }
 
@@ -366,9 +379,6 @@ Observation GameSession::step(std::uint8_t mask) {
     m_scheduler->update(TickSeconds);
     m_layer->update(TickSeconds);
     ++m_tick;
-    // The hidden level keeps calling the inlined cursor hide on its native
-    // paths; keep the pointer usable while the simulation runs.
-    ensureMenuAudio();
     return observe();
 }
 
@@ -506,26 +516,44 @@ void pilot::releaseSession() {
     s_sessionFingerprint.clear();
 }
 
-void pilot::ensureMenuAudio() {
-    // GD hides the OS cursor whenever a level counts as entered, and the
-    // hidden layer does count. 2.2 hides it along paths that cannot be
-    // hooked and does not rely on the ShowCursor counter alone, so force
-    // both the counter and the actual cursor shape back every call.
-    // Music side effects are prevented by the audio hooks instead.
-#ifdef _WIN32
-    while (ShowCursor(TRUE) < 0) {}
-    if (!GetCursor()) {
-        // LoadCursor (not W-suffixed): the game's build is ANSI, so
-        // IDC_ARROW resolves to the char* overload.
-        SetCursor(LoadCursor(nullptr, IDC_ARROW));
+namespace {
+    // The hidden level flags the view as in gameplay and hides the cursor
+    // along paths that are inlined and cannot be hooked. 2.2 obeys the GLFW
+    // cursor mode set by CCEGLView::showCursor(bool) (libcocos2d.dll,
+    // RVA 0x7BAD0 — absent from bindings, found by the second-opinion
+    // disassembly), so drive that API directly at lifecycle points instead
+    // of fighting WinAPI per frame.
+    void* glViewHandle() {
+        return reinterpret_cast<void*>(CCEGLView::sharedOpenGLView());
     }
-#endif
+
+    bool gameplayActiveFlag() {
+        auto view = reinterpret_cast<std::uint8_t*>(glViewHandle());
+        // PlayLayer::init / ~PlayLayer read-write this byte directly
+        // (G+0x503A7F / G+0x5036D7).
+        return view && *(view + 0xED) != 0;
+    }
+
+    void setGameplayActive(bool active) {
+        auto view = reinterpret_cast<std::uint8_t*>(glViewHandle());
+        if (view) *(view + 0xED) = active ? 1 : 0;
+    }
+
+    void cocosShowCursor(bool show) {
+        auto view = glViewHandle();
+        auto base = GetModuleHandleA("libcocos2d.dll");
+        if (!view || !base) return;
+        auto call = reinterpret_cast<void(__cdecl*)(void*, bool)>(
+            reinterpret_cast<std::uintptr_t>(base) + 0x7BAD0);
+        call(view, show);
+    }
 }
 
 void pilot::restoreMenuAudio() {
-    // Called when the user returns to menus: restart the menu music in case
-    // the engine stopped it entirely, and make sure the cursor is back.
-    ensureMenuAudio();
+    // Menu music back, and make sure the cursor is visible again: the
+    // hidden layer's teardown can be delayed by autorelease/Ref keepers,
+    // in which case its native cursor restore fires late.
+    cocosShowCursor(true);
     if (auto manager = GameManager::get()) {
         manager->fadeInMenuMusic();
     }

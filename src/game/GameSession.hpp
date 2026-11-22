@@ -66,6 +66,7 @@ private:
     std::uint32_t m_tick = 0;
     std::uint8_t m_held = 0;
     std::uint32_t m_deathLogs = 0;
+    bool m_savedGameplayActive = false;
     bool m_ready = false;
     bool m_dead = false;
     bool m_complete = false;
@@ -88,9 +89,6 @@ void releaseSession();
 void setSessionHost(cocos2d::CCNode* host);
 // Undoes audio side effects the hidden layer's enter/teardown can leave on
 // the global engine (for example a paused menu music channel).
-void ensureMenuAudio();
-// Stronger restore for when the user returns to menus: restart the menu
-// music in case the engine stopped it entirely.
 void restoreMenuAudio();
 
 } // namespace pilot
