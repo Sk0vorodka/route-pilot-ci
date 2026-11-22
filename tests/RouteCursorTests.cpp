@@ -30,11 +30,16 @@ int main() {
         check(!cursor.prepare({{0, static_cast<unsigned>(RouteCursor::MaxTicks)}, {0, 1}}, RouteCursor::MaxTicks + 1), "bounded duration");
         check(isCompatiblePhysicsTick(1.f / 240.f, false, false), "recorded seconds boundary accepted");
         check(isCompatiblePhysicsTick(0.004166667f, false, true), "native log delta accepted");
+        check(isCompatiblePhysicsTick(1.f / 480.f, true, false), "CBF half-step delta accepted");
+        check(!isCompatiblePhysicsTick(1.f / 480.f, false, true), "half delta is not a full step");
         check(!isCompatiblePhysicsTick(.25f, false, true), "motion-normalized delta is not seconds");
         check(!isCompatiblePhysicsTick(1.f / 60.f, false, true), "display delta is not a physics tick");
+        check(!isCompatiblePhysicsTick(0, true, true), "zero delta does not count");
+        check(!isCompatiblePhysicsTick(-1, false, false), "negative delta does not count");
+        check(!isCompatiblePhysicsTick(std::numeric_limits<float>::quiet_NaN(), true, false), "nonfinite delta rejected");
         check(isLogicalPhysicsTick(NativeTickSeconds, false, false), "nonfinal native substep counts");
         check(isLogicalPhysicsTick(NativeTickSeconds, false, true), "final native substep counts");
-        check(!isCompatiblePhysicsTick(NativeTickSeconds / 2.f, true, false), "CBF half step does not count");
+        check(!isLogicalPhysicsTick(NativeTickSeconds / 2.f, true, false), "CBF half step does not count");
         check(!isLogicalPhysicsTick(0, false, true), "zero delta does not count");
         check(!isLogicalPhysicsTick(-1, false, false), "negative delta does not count");
         check(!isLogicalPhysicsTick(std::numeric_limits<float>::quiet_NaN(), false, false), "nonfinite delta rejected");

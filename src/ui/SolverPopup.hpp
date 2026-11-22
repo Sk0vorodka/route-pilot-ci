@@ -62,6 +62,8 @@ private:
     bool m_tryCache = false;
     bool m_cacheRoutes = true;
     bool m_updating = false;
+    bool m_musicSeen = false;
+    Clock::time_point m_lastMusicCheck{};
     SearchStats m_stats;
 
     cocos2d::CCLabelBMFont* m_phaseLabel = nullptr;

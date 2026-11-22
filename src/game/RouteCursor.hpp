@@ -9,6 +9,7 @@
 namespace pilot {
 
 // processCommands receives seconds; the 60x motion delta is internal to update.
+// A full step is 1/240 s; a Click-Between-Steps half step is 1/480 s.
 // isLastTick only denotes the final substep of the display update.
 inline constexpr float NativeTickSeconds = 1.f / 240.f;
 
@@ -16,9 +17,10 @@ inline bool isLogicalPhysicsTick(float dt, bool half, bool /*last*/) {
     return std::isfinite(dt) && dt > 0.f && !half;
 }
 
-inline bool isCompatiblePhysicsTick(float dt, bool half, bool last) {
-    return isLogicalPhysicsTick(dt, half, last) &&
-        std::abs(dt - NativeTickSeconds) <= NativeTickSeconds * .0001f;
+inline bool isCompatiblePhysicsTick(float dt, bool half, bool /*last*/) {
+    if (!std::isfinite(dt) || dt <= 0.f) return false;
+    float const target = half ? NativeTickSeconds * .5f : NativeTickSeconds;
+    return std::fabs(dt - target) <= NativeTickSeconds * .001f;
 }
 
 class RouteCursor final {

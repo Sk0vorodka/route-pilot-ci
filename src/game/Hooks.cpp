@@ -134,7 +134,6 @@ class $modify(PilotBaseLayer, GJBaseGameLayer) {
         if (auto session = GameSession::owner(this)) session->beforePhysicsTick(dt, half, last);
         pilot::autopilotBeforeTick(this, dt, half, last);
         GJBaseGameLayer::processCommands(dt, half, last);
-        if (auto session = GameSession::owner(this)) session->afterPhysicsTick(dt, half, last);
         pilot::autopilotAfterTick(this, dt, half, last);
     }
 

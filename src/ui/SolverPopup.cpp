@@ -5,6 +5,9 @@
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
+#include <Geode/binding/FMODAudioEngine.hpp>
+#include <Geode/binding/GameManager.hpp>
+#include <Geode/fmod/fmod.hpp>
 #include <Geode/loader/Loader.hpp>
 #include <Geode/ui/ProgressBar.hpp>
 
@@ -76,6 +79,20 @@ void pumpWindowMessages() {
 #else
 void pumpWindowMessages() {}
 #endif
+
+// Native inline paths inside the hidden resets silence the shared music
+// channels without passing any hookable entry point. Track the main music
+// channel (0) and bring the menu track back when it dies mid-search.
+bool menuMusicAlive(bool& seen) {
+    auto engine = FMODAudioEngine::get();
+    if (!engine) return true;
+    auto it = engine->m_channelIDToChannel.find(0);
+    if (it == engine->m_channelIDToChannel.end() || !it->second) return !seen;
+    seen = true;
+    bool playing = false;
+    if (it->second->isPlaying(&playing) != FMOD_OK) return true;
+    return playing;
+}
 
 } // namespace
 
@@ -151,6 +168,15 @@ void SolverPopup::beginAttempt(bool tryCache) {
     scheduleUpdate();
 }
 
+void SolverPopup::keepMenuMusic() {
+    const auto now = Clock::now();
+    if (now - m_lastMusicCheck < 2s) return;
+    m_lastMusicCheck = now;
+    if (menuMusicAlive(m_musicSeen)) return;
+    log::info("Route Pilot: the simulation silenced the menu music; restoring it.");
+    if (auto manager = GameManager::get()) manager->fadeInMenuMusic();
+}
+
 void SolverPopup::update(float) {
     Ref<SolverPopup> keepAlive(this);
     if (m_updating || m_phase == Phase::Closing) return;
@@ -160,6 +186,7 @@ void SolverPopup::update(float) {
         ~UpdateGuard() { updating = false; }
     } guard{m_updating};
     try {
+        if (m_session) keepMenuMusic();
         if (m_warmupFrames > 0) {
             // The popup must finish painting at normal FPS before the first
             // long burst takes over the main thread.

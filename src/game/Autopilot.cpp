@@ -2,6 +2,7 @@
 #include "GameSession.hpp"
 
 #include <Geode/Geode.hpp>
+#include <Geode/binding/GameManager.hpp>
 #include <Geode/binding/PlayerObject.hpp>
 #include <memory>
 #include <utility>
@@ -15,6 +16,8 @@ namespace {
         Ref<GJGameLevel> level;
         SavedRoute route;
         std::uint64_t generation = 0;
+        bool clickBetweenSteps = false;
+        bool clickOnSteps = false;
     };
     struct Controller {
         PlayLayer* layer = nullptr; // Native scene owns it, never GameSession.
@@ -23,6 +26,8 @@ namespace {
         Phase phase = Phase::Claimed;
         std::uint8_t held = 0;
         unsigned traces = 0;
+        bool updateOpen = true; // A call with last=true closes the native update.
+        bool appliedThisUpdate = false;
         bool injectedBoundary = false;
         bool resetSeen = false;
     };
@@ -34,10 +39,13 @@ namespace {
     auto& s_controller = *new std::unique_ptr<Controller>;
     bool s_injecting = false;
 
-    bool compatible(PlayLayer* layer) {
+    // CBF/COS are supported: the study simulation runs with the same settings
+    // as the real play, so their flags must simply agree with the route.
+    bool compatible(PlayLayer* layer, Prepared const& prepared) {
         return !layer->m_isPracticeMode && !layer->m_isTestMode &&
-            !layer->m_clickBetweenSteps && !layer->m_clickOnSteps &&
-            !layer->m_startPosObject && !layer->m_useReplay;
+            !layer->m_startPosObject && !layer->m_useReplay &&
+            layer->m_clickBetweenSteps == prepared.clickBetweenSteps &&
+            layer->m_clickOnSteps == prepared.clickOnSteps;
     }
 
     void applyMask(Controller& controller, std::uint8_t mask, bool force = false) {
@@ -86,7 +94,10 @@ bool readyRoute(GJGameLevel* level, SavedRoute const& route) {
         level->m_levelString.empty() || route.fingerprint != levelFingerprint(level)) return false;
     RouteCursor validation;
     if (!validation.prepare(route.actions, route.ticks)) return false;
-    s_ready = Prepared{level, route, s_generation};
+    auto manager = GameManager::get();
+    s_ready = Prepared{level, route, s_generation,
+        manager && manager->getGameVariable("0177"),
+        manager && manager->getGameVariable("0176")};
     return true;
 }
 
@@ -160,6 +171,13 @@ bool claimAutopilot(PlayLayer* layer, GJGameLevel* level) {
     if (!s_page || prepared.generation != s_generation || s_page->m_level != level ||
         prepared.level != level || prepared.route.fingerprint != levelFingerprint(level)) return false;
     stop("replaced by a new native play", false);
+    if (layer->m_clickBetweenSteps != prepared.clickBetweenSteps ||
+        layer->m_clickOnSteps != prepared.clickOnSteps) {
+        log::warn("Native input settings changed since the route was studied (CBF {}, COS {} vs studied CBF {}, COS {}); the level launches without autopilot.",
+            layer->m_clickBetweenSteps, layer->m_clickOnSteps,
+            prepared.clickBetweenSteps, prepared.clickOnSteps);
+        return false;
+    }
     auto controller = std::make_unique<Controller>();
     controller->layer = layer;
     controller->prepared = std::move(prepared);
@@ -175,19 +193,24 @@ bool autopilotInjecting() { return s_injecting; }
 
 void autopilotSetup(PlayLayer* layer) {
     if (!autopilotOwns(layer)) return;
-    if (!compatible(layer)) { stop("practice, start position or CBF/COS input mode is incompatible", false); return; }
+    if (!compatible(layer, s_controller->prepared)) {
+        stop("practice, start position, replay or changed input-step settings are incompatible", false);
+        return;
+    }
     if (!s_controller->resetSeen) stop("native setup did not pass the seeded full-reset hook", false);
 }
 
 void autopilotReset(PlayLayer* layer, std::function<void()> const& reset) {
     if (!s_controller || s_controller->layer != layer) { reset(); return; }
-    if (!compatible(layer)) {
+    if (!compatible(layer, s_controller->prepared)) {
         stop("restart is not a compatible normal-mode full reset", false);
         reset();
         return;
     }
     auto& controller = *s_controller;
     controller.phase = Phase::Resetting;
+    controller.updateOpen = true;
+    controller.appliedThisUpdate = false;
     controller.injectedBoundary = false;
     applyMask(controller, 0, true);
     layer->m_queuedButtons.clear();
@@ -206,32 +229,41 @@ void autopilotBeforeTick(GJBaseGameLayer* base, float dt, bool half, bool last) 
     if (!autopilotOwns(base)) return;
     auto& controller = *s_controller;
     auto layer = controller.layer;
-    controller.injectedBoundary = false;
+    // last=true closes the native update; the next call opens a new one.
+    if (last) controller.updateOpen = false;
+    if (!controller.updateOpen) {
+        controller.updateOpen = true;
+        controller.appliedThisUpdate = false;
+    }
     if (controller.phase == Phase::Claimed || controller.phase == Phase::Resetting) return;
-    if (!compatible(layer)) { stop("native input/physics mode changed", false); return; }
+    if (!compatible(layer, controller.prepared)) { stop("native input/physics mode changed", false); return; }
     if (layer->m_isPaused || !layer->m_started || layer->m_playerDied ||
         !layer->m_player1 || layer->m_player1->m_isDead) return;
     if (layer->m_levelEndAnimationStarted) { autopilotCompleted(layer); return; }
     if (!isCompatiblePhysicsTick(dt, half, last)) {
-        stop("native physics boundary is not the validated 240-Hz full step", true);
+        stop("native physics boundary is not the validated 240-Hz step", true);
         return;
     }
+    // One input per logical tick, applied at its first substep — the same
+    // point where the study simulation applies it.
+    if (controller.appliedThisUpdate) return;
     auto mask = controller.cursor.mask();
     if (!mask) { stop("route exhausted without genuine native completion", true); return; }
     layer->m_queuedButtons.clear(); // Scope strictly to this real controller.
     applyMask(controller, *mask);
-    controller.phase = Phase::Running;
+    controller.appliedThisUpdate = true;
     controller.injectedBoundary = true;
+    controller.phase = Phase::Running;
     if (controller.traces++ < 3) {
-        log::info("Native boundary tick={} dt={} half={} last={} step={} mask={} x={} y={}",
-            controller.cursor.tick(), dt, half, last, layer->m_currentStep,
+        log::info("Native boundary tick={} dt={} half={} last={} mask={} x={} y={}",
+            controller.cursor.tick(), dt, half, last,
             static_cast<int>(*mask), layer->m_player1->getPositionX(), layer->m_player1->getPositionY());
     }
 }
 
 void autopilotAfterTick(GJBaseGameLayer* layer, float dt, bool half, bool last) {
     if (!autopilotOwns(layer) || !s_controller->injectedBoundary) return;
-    if (isLogicalPhysicsTick(dt, half, last)) s_controller->cursor.consume();
+    s_controller->cursor.consume();
     s_controller->injectedBoundary = false;
 }
 

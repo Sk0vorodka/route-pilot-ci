@@ -3,6 +3,7 @@
 #include "game/RouteCursor.hpp"
 
 #include <Geode/Geode.hpp>
+#include <Geode/binding/GameManager.hpp>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -30,6 +31,11 @@ std::string levelFingerprint(GJGameLevel* level) {
     };
     add("GD2.2091/Geode6.0.0-beta.1/RoutePilot2/240");
     add(NativeRoutePolicy);
+    // Input-step settings change the native physics and input timing, so a
+    // route is only valid for the settings it was studied with.
+    auto manager = GameManager::get();
+    add(std::to_string(manager && manager->getGameVariable("0177")));
+    add(std::to_string(manager && manager->getGameVariable("0176")));
     add(level->m_levelString);
     add(std::to_string(level->m_levelVersion));
     add(std::to_string(level->m_audioTrack));

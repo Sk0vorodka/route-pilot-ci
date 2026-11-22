@@ -250,8 +250,10 @@ bool GameSession::begin() {
     layer->m_isPracticeMode = false;
     layer->m_isSilent = true;
     layer->m_skipAudioStep = true;
-    layer->m_clickBetweenSteps = false;
-    layer->m_clickOnSteps = false;
+    // Match the player's real input-step settings: routes found here must be
+    // valid for the native playback that runs with the same settings.
+    layer->m_clickBetweenSteps = manager->getGameVariable("0177");
+    layer->m_clickOnSteps = manager->getGameVariable("0176");
     layer->setVisible(false);
     layer->setID("route-pilot-simulation");
     bindNode(layer, m_scheduler, m_actions);
@@ -433,55 +435,51 @@ Observation GameSession::step(std::uint8_t mask) {
     if (!ready() || m_dead || m_complete) return observe();
     Context context(*this);
     m_pendingMask = mask;
-    m_stepBoundaries = 0;
     m_stepCalls = 0;
     m_stepping = true;
     struct StepGuard {
         bool& stepping;
         ~StepGuard() { stepping = false; }
     } guard{m_stepping};
-    const auto nativeBefore = m_layer->m_gameState.m_currentProgress;
     const auto extraBefore = m_layer->m_extraDelta;
     const auto resumeBefore = m_layer->m_resumeTimer;
     // Native startup/resume updates can advance no physics. They must not
-    // consume an action; only the observed command boundary counts a tick.
-    for (unsigned pump = 0; pump < 8 && !m_stepCalls &&
-         m_layer->m_gameState.m_currentProgress == nativeBefore && !m_dead && !m_complete; ++pump) {
+    // consume an action: one engine update is one logical tick, however many
+    // substeps (full or Click-Between-Steps halves) it contains.
+    for (unsigned pump = 0; pump < 8 && !m_stepCalls && !m_dead && !m_complete; ++pump) {
         m_layer->unscheduleUpdate();
         m_scheduler->update(TickSeconds);
         m_layer->unscheduleUpdate();
         m_layer->update(TickSeconds);
     }
-    if (m_stepBoundaries != 1) {
-        log::warn("Simulation tick mismatch: mask {}, calls {}, full boundaries {}, native step {} -> {}, extra {} -> {}, resume {} -> {}, started {}, playerDied {}.",
-            static_cast<int>(mask), m_stepCalls, m_stepBoundaries, nativeBefore, m_layer->m_gameState.m_currentProgress,
+    if (!m_stepCalls) {
+        log::warn("Simulation tick mismatch: mask {}, calls {}, extra {} -> {}, resume {} -> {}, started {}, playerDied {}.",
+            static_cast<int>(mask), m_stepCalls,
             extraBefore, m_layer->m_extraDelta, resumeBefore, m_layer->m_resumeTimer,
             m_layer->m_started, m_layer->m_playerDied);
         m_error = "The simulation did not advance exactly one physics tick.";
         m_dead = true;
+    } else {
+        ++m_tick;
     }
     return observe();
 }
 
 void GameSession::beforePhysicsTick(float dt, bool half, bool last) {
     if (!m_stepping) return;
-    ++m_stepCalls;
-    if (m_tickLogs++ < 6) {
-        log::info("Simulation boundary: tick {}, dt {}, half {}, last {}, native step {}, started {}, resume {}.",
-            m_tick, dt, half, last, m_layer->m_gameState.m_currentProgress, m_layer->m_started, m_layer->m_resumeTimer);
-    }
     if (!isCompatiblePhysicsTick(dt, half, last)) {
         m_error = "This level changes the validated 240-Hz physics step.";
         m_dead = true;
         return;
     }
-    applyMask(m_pendingMask);
-}
-
-void GameSession::afterPhysicsTick(float dt, bool half, bool last) {
-    if (!m_stepping || !isLogicalPhysicsTick(dt, half, last)) return;
-    ++m_stepBoundaries;
-    ++m_tick;
+    // The input for this logical tick applies at its first substep, matching
+    // a real click that lands just before the native update.
+    if (!m_stepCalls) applyMask(m_pendingMask);
+    ++m_stepCalls;
+    if (m_tickLogs++ < 6) {
+        log::info("Simulation boundary: tick {}, dt {}, half {}, last {}, started {}, resume {}.",
+            m_tick, dt, half, last, m_layer->m_started, m_layer->m_resumeTimer);
+    }
 }
 
 std::shared_ptr<Snapshot> GameSession::capture() {

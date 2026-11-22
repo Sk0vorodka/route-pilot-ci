@@ -51,7 +51,6 @@ public:
     void onDeath(PlayerObject* player, GameObject* object);
     void onComplete();
     void beforePhysicsTick(float dt, bool half, bool last);
-    void afterPhysicsTick(float dt, bool half, bool last);
     bool allowReset() const { return m_allowReset; }
 
 private:
@@ -67,7 +66,6 @@ private:
     std::uint32_t m_tick = 0;
     std::uint8_t m_held = 0;
     std::uint8_t m_pendingMask = 0;
-    std::uint32_t m_stepBoundaries = 0;
     std::uint32_t m_stepCalls = 0;
     std::uint32_t m_tickLogs = 0;
     bool m_stepping = false;

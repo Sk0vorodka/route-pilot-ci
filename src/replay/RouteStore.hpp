@@ -9,7 +9,7 @@
 namespace pilot {
 
 inline constexpr std::uint32_t NativeRouteFormat = 2;
-inline constexpr char NativeRoutePolicy[] = "normal-prefix/seconds-command-boundary/initial-start/native-reset-seed-v3";
+inline constexpr char NativeRoutePolicy[] = "normal-prefix/seconds-boundary/sim-matched-input-steps/native-reset-seed-v4";
 
 struct SavedRoute {
     Route actions;
