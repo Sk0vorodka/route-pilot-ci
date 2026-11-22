@@ -2,7 +2,6 @@
 #include "GameSession.hpp"
 
 #include <Geode/Geode.hpp>
-#include <Geode/binding/GameManager.hpp>
 #include <Geode/binding/PlayerObject.hpp>
 #include <memory>
 #include <utility>
@@ -89,15 +88,16 @@ void clearAutopilotPage(LevelInfoLayer* expected) {
     s_armed.reset();
 }
 
-bool readyRoute(GJGameLevel* level, SavedRoute const& route) {
+bool readyRoute(GJGameLevel* level, SavedRoute const& route, PlayLayer const* studyLayer) {
     if (!s_page || !level || !route.seed || s_page->m_level != level || !isSessionHost(s_page) ||
         level->m_levelString.empty() || route.fingerprint != levelFingerprint(level)) return false;
+    if (!studyLayer) return false;
     RouteCursor validation;
     if (!validation.prepare(route.actions, route.ticks)) return false;
-    auto manager = GameManager::get();
+    // The studied flags come from the hidden layer's own native init — the
+    // same code path the real play uses — so they mirror it exactly.
     s_ready = Prepared{level, route, s_generation,
-        manager && manager->getGameVariable("0177"),
-        manager && manager->getGameVariable("0176")};
+        studyLayer->m_clickBetweenSteps, studyLayer->m_clickOnSteps};
     return true;
 }
 

@@ -250,10 +250,9 @@ bool GameSession::begin() {
     layer->m_isPracticeMode = false;
     layer->m_isSilent = true;
     layer->m_skipAudioStep = true;
-    // Match the player's real input-step settings: routes found here must be
-    // valid for the native playback that runs with the same settings.
-    layer->m_clickBetweenSteps = manager->getGameVariable("0177");
-    layer->m_clickOnSteps = manager->getGameVariable("0176");
+    // Input-step settings (CBF/COS) are read from the game variables by the
+    // native init that just ran — the same code path the real play uses, so
+    // they already agree and must not be overridden here.
     layer->setVisible(false);
     layer->setID("route-pilot-simulation");
     bindNode(layer, m_scheduler, m_actions);

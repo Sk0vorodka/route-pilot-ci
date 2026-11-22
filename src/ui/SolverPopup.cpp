@@ -80,9 +80,10 @@ void pumpWindowMessages() {
 void pumpWindowMessages() {}
 #endif
 
-// Native inline paths inside the hidden resets silence the shared music
-// channels without passing any hookable entry point. Track the main music
-// channel (0) and bring the menu track back when it dies mid-search.
+// Native inline paths inside the hidden resets silence the shared audio
+// without passing any hookable entry point. A channel can report playing
+// while the whole global group is paused, so check the engine pause state
+// too; the menu music channel itself is tracked as the last resort.
 bool menuMusicAlive(bool& seen) {
     auto engine = FMODAudioEngine::get();
     if (!engine) return true;
@@ -92,6 +93,17 @@ bool menuMusicAlive(bool& seen) {
     bool playing = false;
     if (it->second->isPlaying(&playing) != FMOD_OK) return true;
     return playing;
+}
+
+bool simulationMutedAudio(bool& seenChannel) {
+    auto engine = FMODAudioEngine::get();
+    if (!engine) return false;
+    if (engine->m_allAudioPaused || engine->m_globalChannelPaused) return true;
+    if (engine->m_globalChannel) {
+        bool paused = false;
+        if (engine->m_globalChannel->getPaused(&paused) == FMOD_OK && paused) return true;
+    }
+    return !menuMusicAlive(seenChannel);
 }
 
 } // namespace
@@ -172,8 +184,13 @@ void SolverPopup::keepMenuMusic() {
     const auto now = Clock::now();
     if (now - m_lastMusicCheck < 2s) return;
     m_lastMusicCheck = now;
-    if (menuMusicAlive(m_musicSeen)) return;
-    log::info("Route Pilot: the simulation silenced the menu music; restoring it.");
+    if (!simulationMutedAudio(m_musicSeen)) return;
+    log::info("Route Pilot: the simulation muted the shared audio; restoring it.");
+    if (auto engine = FMODAudioEngine::get()) {
+        engine->m_allAudioPaused = false;
+        engine->m_globalChannelPaused = false;
+        if (engine->m_globalChannel) engine->m_globalChannel->setPaused(false);
+    }
     if (auto manager = GameManager::get()) manager->fadeInMenuMusic();
 }
 
@@ -361,7 +378,7 @@ void SolverPopup::pumpCachedRoute() {
 }
 
 void SolverPopup::acceptRoute(SavedRoute route, bool fromCache) {
-    if (!pilot::readyRoute(m_level, route)) {
+    if (!pilot::readyRoute(m_level, route, m_session->layer())) {
         finish(Phase::Error, "The level page changed. Study the current level again.");
         return;
     }

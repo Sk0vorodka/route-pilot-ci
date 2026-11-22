@@ -8,7 +8,7 @@
 
 namespace pilot {
 
-bool readyRoute(GJGameLevel* level, SavedRoute const& route);
+bool readyRoute(GJGameLevel* level, SavedRoute const& route, PlayLayer const* studyLayer);
 bool launchPreparedRoute(cocos2d::CCObject* sender);
 void prepareNativePlay(LevelInfoLayer* page);
 void registerAutopilotPage(LevelInfoLayer* page);
