@@ -1,16 +1,13 @@
 #include "GameSession.hpp"
 #include "replay/RouteStore.hpp"
+#include "game/Autopilot.hpp"
 
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/GameManager.hpp>
 #include <Geode/binding/PlayerObject.hpp>
-#include <Geode/binding/PlayerCheckpoint.hpp>
 #include <Geode/binding/UILayer.hpp>
-#include <Geode/binding/SavedActiveObjectState.hpp>
-#include <Geode/binding/SavedObjectStateRef.hpp>
-#include <Geode/binding/SavedSpecialObjectState.hpp>
-#include <Geode/binding/GameObjectPhysics.hpp>
 #include <Geode/cocos/CCScheduler.h>
+#include <Geode/cocos/cocoa/CCAutoreleasePool.h>
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -53,6 +50,23 @@ namespace {
         auto call = reinterpret_cast<void(__cdecl*)(void*, bool)>(
             reinterpret_cast<std::uintptr_t>(base) + 0x7BAD0);
         call(view, show);
+    }
+
+    class LocalPool {
+    public:
+        LocalPool() { CCPoolManager::sharedPoolManager()->push(); }
+        ~LocalPool() { CCPoolManager::sharedPoolManager()->pop(); }
+    };
+
+    void bindNode(CCNode* node, CCScheduler* scheduler, CCActionManager* actions) {
+        if (!node) return;
+        if (node->getScheduler() != scheduler) node->setScheduler(scheduler);
+        if (node->getActionManager() != actions) node->setActionManager(actions);
+        if (auto children = node->getChildren()) {
+            for (auto child : CCArrayExt<CCNode*>(children)) {
+                bindNode(child, scheduler, actions);
+            }
+        }
     }
 
     GJGameLevel* copyLevel(GJGameLevel* source) {
@@ -101,10 +115,10 @@ namespace {
 
 class GameSession::Context {
     GameSession* m_previous;
-    PlayLayer* m_previousPlay;
-    GJBaseGameLayer* m_previousGame;
-    CCScheduler* m_previousScheduler;
-    CCActionManager* m_previousActions;
+    Ref<PlayLayer> m_previousPlay;
+    Ref<GJBaseGameLayer> m_previousGame;
+    Ref<CCScheduler> m_previousScheduler;
+    Ref<CCActionManager> m_previousActions;
 public:
     explicit Context(GameSession& session) {
         auto manager = GameManager::get();
@@ -133,41 +147,6 @@ public:
     }
 };
 
-class GameSession::GameSnapshot final : public Snapshot {
-public:
-    Ref<CheckpointObject> checkpoint;
-    GameSession* owner = nullptr;
-    Observation observation;
-    std::uint64_t seed = 0;
-    std::uint64_t replaySeed = 0;
-    std::uint32_t tick = 0;
-    int currentStep = 0;
-    double extraDelta = 0;
-    std::uint8_t held = 0;
-    std::map<int, bool> buttons1;
-    std::map<int, bool> buttons2;
-
-    std::size_t retainedBytes() const noexcept override {
-        if (!checkpoint) return sizeof(*this);
-        auto cp = checkpoint.data();
-        // The GJGameState copy carries ~30 heap containers (tween actions,
-        // per-object position history, event/effect instance vectors,
-        // persistent maps, gradient/FSM state) that are not enumerated by
-        // name here. Apply a conservative 4x multiplier plus a fixed
-        // overhead so the memory budget cannot be fooled by trigger-heavy
-        // levels — an undercount was the likely mechanism of the reported
-        // "stopped responding" freeze.
-        auto const counted =
-            sizeof(CheckpointObject) + 2 * sizeof(PlayerCheckpoint)
-            + cp->m_vectorSavedObjectStateRef.capacity() * sizeof(SavedObjectStateRef)
-            + cp->m_vectorActiveSaveObjectState.capacity() * sizeof(SavedActiveObjectState)
-            + cp->m_vectorSpecialSaveObjectState.capacity() * sizeof(SavedSpecialObjectState)
-            + cp->m_gameState.m_gameObjectPhysics.size() * (sizeof(GameObjectPhysics) + 64)
-            + cp->m_gameState.m_activatedObjectIDs.size() * 64;
-        return sizeof(*this) + counted * 4 + 64 * 1024;
-    }
-};
-
 GameSession::GameSession(GJGameLevel* level) {
     m_level = copyLevel(level);
     m_scheduler = Ref<CCScheduler>::adopt(new CCScheduler);
@@ -175,32 +154,40 @@ GameSession::GameSession(GJGameLevel* level) {
     m_scheduler->scheduleUpdateForTarget(m_actions, -1000, false);
 }
 
-GameSession::~GameSession() {
-    // The hidden layer's init flagged the view as in gameplay and hid the
-    // cursor; its own destructor restores both but can be delayed by
-    // autorelease/Ref keepers, so hand the view back deterministically.
-    // BUT: when this cached session is released because the user launched a
-    // real level, that level's own PlayLayer::init has already flipped
-    // gameplayActive back on and hidden the cursor — restoring our saved
-    // menu state here would freeze its cube and resurrect menu music.
-    if (!gameplayActiveFlag()) {
+GameSession::~GameSession() { close(); }
+
+void GameSession::close() {
+    if (m_closed) return;
+    m_closed = true;
+    m_ready = false;
+    auto manager = GameManager::get();
+    const bool savedViewActive = gameplayActiveFlag();
+    const bool foregroundPlaying = manager && manager->m_playLayer &&
+        manager->m_playLayer != m_layer.data() && !owner(manager->m_playLayer);
+    {
+        Context context(*this);
+        LocalPool pool;
+        releaseInputs();
+        m_allowReset = true;
+        if (m_layer) m_layer->unscheduleAllSelectors();
+        m_scheduler->unscheduleAll();
+        m_actions->removeAllActions();
+        if (m_host) {
+            if (m_entered && m_host->isRunning()) m_host->onExit();
+            m_host->removeAllChildrenWithCleanup(true);
+            m_host->cleanup();
+        }
+        if (m_layer) sessions.erase(m_layer.data());
+        m_layer = nullptr;
+        m_host = nullptr;
+        m_entered = false;
+    }
+    if (foregroundPlaying) {
+        setGameplayActive(savedViewActive);
+    } else {
         setGameplayActive(m_savedGameplayActive);
         cocosShowCursor(true);
     }
-    if (!m_layer) return;
-    Context context(*this);
-    releaseInputs();
-    m_allowReset = true;
-    m_layer->unscheduleAllSelectors();
-    if (m_layer->getParent()) m_layer->removeFromParentAndCleanup(true);
-    else if (m_entered) {
-        m_layer->onExit();
-        m_layer->cleanup();
-    }
-    sessions.erase(m_layer.data());
-    m_layer = nullptr;
-    m_actions->removeAllActions();
-    m_scheduler->unscheduleAll();
 }
 
 GameSession* GameSession::active() { return currentSession; }
@@ -218,13 +205,14 @@ void GameSession::withContext(std::function<void()> const& fn) {
     fn();
 }
 
-bool GameSession::begin(CCNode* host) {
-    if (!m_level || !host || m_layer) return false;
-    m_host = host;
-    // PlayLayer::init flips the view's gameplay/cursor state; remember the
-    // menu state before that happens so it can be handed back.
+bool GameSession::begin() {
+    if (!m_level || m_closed || m_layer) return false;
     m_savedGameplayActive = gameplayActiveFlag();
     Context context(*this);
+    LocalPool pool;
+    m_host = CCNode::create();
+    if (!m_host) return false;
+    bindNode(m_host, m_scheduler, m_actions);
     m_constructing = true;
     auto layer = PlayLayer::create(m_level, false);
     m_constructing = false;
@@ -237,15 +225,17 @@ bool GameSession::begin(CCNode* host) {
     auto manager = GameManager::get();
     manager->m_playLayer = layer;
     manager->m_gameLayer = layer;
-    layer->m_isTestMode = true;
+    layer->m_isTestMode = false;
+    layer->m_isPracticeMode = false;
     layer->m_isSilent = true;
     layer->m_skipAudioStep = true;
     layer->m_clickBetweenSteps = false;
     layer->m_clickOnSteps = false;
     layer->setVisible(false);
     layer->setID("route-pilot-simulation");
+    bindNode(layer, m_scheduler, m_actions);
     m_host->addChild(layer, -1000);
-    if (!layer->isRunning()) layer->onEnter();
+    m_host->onEnter();
     m_entered = true;
     layer->unscheduleUpdate();
     disableInput();
@@ -263,6 +253,7 @@ bool GameSession::begin(CCNode* host) {
 }
 
 void GameSession::onSetup(PlayLayer* layer) {
+    if (m_closed || (m_layer && m_layer.data() != layer)) return;
     if (!m_layer) m_layer = layer;
     sessions[layer] = this;
     m_ready = true;
@@ -270,9 +261,7 @@ void GameSession::onSetup(PlayLayer* layer) {
 
 void GameSession::quiesce() {
     if (!m_layer) return;
-    // Deliberately outside the audio Context: cocos unschedules from the
-    // scheduler that is current right now, and a page re-enter schedules the
-    // hidden layer's update on the main scheduler.
+    // This layer never participates in the page's onEnter/onExit cascade.
     m_layer->unscheduleUpdate();
     disableInput();
 }
@@ -292,8 +281,9 @@ void GameSession::disableInput() {
 }
 
 void GameSession::pumpLoading() {
-    if (!m_layer || m_ready) return;
+    if (!m_layer || m_ready || m_closed) return;
     Context context(*this);
+    LocalPool pool;
     // startGame re-schedules the layer's update, so unschedule it before the
     // scheduler ticks: the manual update in step() stays the only one.
     m_layer->unscheduleUpdate();
@@ -301,7 +291,7 @@ void GameSession::pumpLoading() {
     disableInput();
 }
 
-bool GameSession::ready() const { return m_ready && m_layer && m_layer->m_player1; }
+bool GameSession::ready() const { return !m_closed && m_ready && m_layer && m_layer->m_player1; }
 
 void GameSession::clearTerminal() {
     // Only the search's own terminal flags. The game's death and start state
@@ -314,27 +304,24 @@ void GameSession::clearTerminal() {
 bool GameSession::reset() {
     if (!ready()) return false;
     Context context(*this);
-    // Practice mode is what makes the checkpoint-based snapshots the search
-    // restores from legal. Set before the restart so the native reset sees it.
-    m_layer->m_isPracticeMode = true;
-    m_layer->m_isTestMode = true;
+    LocalPool pool;
+    // Branches are reconstructed from normal-mode prefixes, not practice
+    // checkpoints. Native collision and input behavior stays unchanged.
+    m_layer->m_isPracticeMode = false;
+    m_layer->m_isTestMode = false;
     m_layer->m_isSilent = !m_presenting;
     m_layer->m_skipAudioStep = !m_presenting;
-    m_layer->m_randomSeed = m_seed;
-    m_layer->m_recordSeed = m_seed;
-    m_layer->m_replayRandSeed = m_seed;
+    releaseInputs();
     m_allowReset = true;
-    // Native restart: it clears checkpoints, resets the attempt and starts
-    // the game (directly or through its own delayed start). An extra
-    // startGame() after this re-ran the start sequence on an already started
-    // level, tripped the anticheat spike at the spawn and killed every
-    // candidate at tick zero.
-    m_layer->resetLevelFromStart();
-    m_allowReset = false;
+    struct ResetGuard {
+        bool& allowed;
+        ~ResetGuard() { allowed = false; }
+    } guard{m_allowReset};
+    if (!withNativeResetSeed(m_layer, m_seed, [this] { m_layer->resetLevelFromStart(); })) {
+        m_error = "The native reset did not reproduce the requested seed.";
+        return false;
+    }
     m_layer->unscheduleUpdate();
-    m_layer->m_randomSeed = m_seed;
-    m_layer->m_recordSeed = m_seed;
-    m_layer->m_replayRandSeed = m_seed;
     m_layer->m_extraDelta = 0;
     m_layer->m_resumeTimer = 0;
     m_layer->m_queuedButtons.clear();
@@ -347,17 +334,15 @@ bool GameSession::reset() {
         m_scheduler->update(TickSeconds);
     }
     if (m_layer->m_playerDied) {
-        log::warn("Route Pilot sim restart did not finish starting within the pump budget.");
+        m_error = "The normal-mode simulation did not finish starting.";
+        return false;
     }
+    m_layer->unscheduleUpdate();
     clearTerminal();
     m_held = 0;
     m_tick = 0;
     m_deathLogs = 0;
-    applyMask(0, true);
     disableInput();
-    auto spawn = observe();
-    log::info("Route Pilot sim spawn: ({:.1f}, {:.1f}) mode {}, progress {:.1f}%.",
-        spawn.x, spawn.y, spawn.mode, spawn.progress);
     return true;
 }
 
@@ -418,70 +403,48 @@ Observation GameSession::observe() const {
 Observation GameSession::step(std::uint8_t mask) {
     if (!ready() || m_dead || m_complete) return observe();
     Context context(*this);
-    applyMask(mask);
-    // Unschedule before the scheduler ticks: startGame re-schedules the
-    // layer's update, and letting the scheduler run it plus the manual call
-    // below would advance physics twice in one simulation tick.
+    m_pendingMask = mask;
+    m_stepBoundaries = 0;
+    m_stepping = true;
+    struct StepGuard {
+        bool& stepping;
+        ~StepGuard() { stepping = false; }
+    } guard{m_stepping};
     m_layer->unscheduleUpdate();
     m_scheduler->update(TickSeconds);
+    m_layer->unscheduleUpdate();
     m_layer->update(TickSeconds);
-    ++m_tick;
+    if (m_stepBoundaries != 1) {
+        m_error = "The simulation did not advance exactly one physics tick.";
+        m_dead = true;
+    }
     return observe();
 }
 
-std::shared_ptr<Snapshot> GameSession::capture() {
-    if (!ready() || m_dead || m_complete) return {};
-    Context context(*this);
-    auto cp = m_layer->createCheckpoint();
-    if (!cp) return {};
-    auto snapshot = std::make_shared<GameSnapshot>();
-    snapshot->checkpoint = cp;
-    snapshot->owner = this;
-    snapshot->tick = m_tick;
-    snapshot->held = m_held;
-    snapshot->seed = m_layer->m_randomSeed;
-    snapshot->replaySeed = m_layer->m_replayRandSeed;
-    snapshot->extraDelta = m_layer->m_extraDelta;
-    snapshot->currentStep = m_layer->m_currentStep;
-    snapshot->buttons1 = m_layer->m_player1->m_holdingButtons;
-    if (m_layer->m_player2) snapshot->buttons2 = m_layer->m_player2->m_holdingButtons;
-    snapshot->observation = observe();
-    return snapshot;
+void GameSession::beforePhysicsTick(float dt, bool half, bool last) {
+    if (!m_stepping || !isLogicalPhysicsTick(dt, half, last)) return;
+    if (std::abs(dt - .25f) > .00001f) {
+        m_error = "This level changes the validated 240-Hz physics step.";
+        m_dead = true;
+        return;
+    }
+    applyMask(m_pendingMask);
 }
 
-bool GameSession::restore(std::shared_ptr<Snapshot> const& base) {
-    auto snapshot = std::dynamic_pointer_cast<GameSnapshot>(base);
-    if (!ready() || !snapshot || snapshot->owner != this || !snapshot->checkpoint) return false;
-    Context context(*this);
-    m_allowReset = true;
-    m_layer->removeAllCheckpoints();
-    m_layer->m_isPracticeMode = true;
-    m_layer->storeCheckpoint(snapshot->checkpoint);
-    m_layer->resetLevel();
-    m_allowReset = false;
-    clearTerminal();
-    m_layer->m_isTestMode = true;
-    m_layer->m_isSilent = !m_presenting;
-    m_layer->m_skipAudioStep = !m_presenting;
-    m_layer->m_randomSeed = snapshot->seed;
-    m_layer->m_replayRandSeed = snapshot->replaySeed;
-    m_layer->m_extraDelta = snapshot->extraDelta;
-    m_layer->m_currentStep = snapshot->currentStep;
-    m_layer->m_resumeTimer = 0;
-    m_layer->m_queuedButtons.clear();
-    m_layer->m_player1->m_holdingButtons = snapshot->buttons1;
-    if (m_layer->m_player2) m_layer->m_player2->m_holdingButtons = snapshot->buttons2;
-    m_held = snapshot->held;
-    m_tick = snapshot->tick;
-    m_layer->unscheduleUpdate();
-    disableInput();
-    auto now = observe();
-    if (std::abs(now.x - snapshot->observation.x) > .05 ||
-        std::abs(now.y - snapshot->observation.y) > .05) {
-        m_error = "This level cannot restore simulation checkpoints reliably.";
-        return false;
-    }
-    return true;
+void GameSession::afterPhysicsTick(float dt, bool half, bool last) {
+    if (!m_stepping || !isLogicalPhysicsTick(dt, half, last)) return;
+    ++m_stepBoundaries;
+    ++m_tick;
+}
+
+std::shared_ptr<Snapshot> GameSession::capture() {
+    m_error = "Native practice snapshots are disabled. Use normal prefix replay.";
+    return {};
+}
+
+bool GameSession::restore(std::shared_ptr<Snapshot> const&) {
+    m_error = "Native practice snapshots are disabled. Use normal prefix replay.";
+    return false;
 }
 
 void GameSession::onDeath(PlayerObject* player, GameObject* object) {
@@ -529,12 +492,23 @@ void GameSession::setPresentation(bool visible) {
 namespace {
     std::shared_ptr<GameSession> s_session;
     std::string s_sessionFingerprint;
-    // The level page registers itself on enter and clears this on exit, so
-    // the pointer never outlives the page.
-    CCNode* s_pageHost = nullptr;
+    Ref<CCNode> s_pageHost;
 }
 
-void pilot::setSessionHost(CCNode* host) { s_pageHost = host; }
+void pilot::setSessionHost(CCNode* host) {
+    if (s_pageHost.data() == host) return;
+    releaseSession();
+    s_pageHost = host;
+}
+
+void pilot::clearSessionHost(CCNode* expected) {
+    if (s_pageHost.data() != expected) return;
+    releaseSession();
+    s_pageHost = nullptr;
+}
+
+bool pilot::isSessionHost(CCNode* host) { return s_pageHost.data() == host; }
+CCNode* pilot::sessionHost() { return s_pageHost.data(); }
 
 std::shared_ptr<GameSession> pilot::acquireSession(GJGameLevel* level) {
     if (!level) return nullptr;
@@ -548,7 +522,7 @@ std::shared_ptr<GameSession> pilot::acquireSession(GJGameLevel* level) {
         return nullptr;
     }
     auto session = std::make_shared<GameSession>(level);
-    if (!session->begin(s_pageHost)) {
+    if (!session->begin()) {
         log::warn("Route Pilot could not start the simulation: {}", session->error());
         return nullptr;
     }
@@ -559,8 +533,9 @@ std::shared_ptr<GameSession> pilot::acquireSession(GJGameLevel* level) {
 }
 
 void pilot::releaseSession() {
-    s_session.reset();
+    auto old = std::move(s_session);
     s_sessionFingerprint.clear();
+    if (old) old->close();
 }
 
 void pilot::restoreMenuAudio() {

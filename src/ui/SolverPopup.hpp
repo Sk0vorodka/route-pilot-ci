@@ -49,7 +49,7 @@ private:
     std::unique_ptr<Search> m_search;
     std::optional<SavedRoute> m_cached;
     std::optional<SavedRoute> m_verified;
-    RouteCursor m_cursor;
+    ValidationCursor m_cursor;
     Phase m_phase = Phase::Loading;
     Clock::time_point m_started{};
     Clock::time_point m_deadline{};
@@ -61,6 +61,7 @@ private:
     std::string m_fingerprint;
     bool m_tryCache = false;
     bool m_cacheRoutes = true;
+    bool m_updating = false;
     SearchStats m_stats;
 
     cocos2d::CCLabelBMFont* m_phaseLabel = nullptr;

@@ -15,6 +15,9 @@ if(BUILD_TESTING OR PILOT_TESTS_ONLY)
     add_executable(pilot-search-tests tests/SearchTests.cpp)
     target_link_libraries(pilot-search-tests PRIVATE pilot-search)
     add_test(NAME pilot-search COMMAND pilot-search-tests)
+    add_executable(pilot-route-cursor-tests tests/RouteCursorTests.cpp)
+    target_link_libraries(pilot-route-cursor-tests PRIVATE pilot-search)
+    add_test(NAME pilot-route-cursor COMMAND pilot-route-cursor-tests)
 endif()
 
 if(PILOT_TESTS_ONLY)
@@ -33,6 +36,7 @@ add_subdirectory("${GEODE_SDK}" "${CMAKE_BINARY_DIR}/geode-sdk")
 add_library(RoutePilot SHARED
     src/main.cpp
     src/game/GameSession.cpp
+    src/game/Autopilot.cpp
     src/game/Hooks.cpp
     src/replay/RouteStore.cpp
     src/replay/ReplayLayer.cpp

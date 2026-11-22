@@ -66,20 +66,26 @@ enum class SearchStatus {
 struct SearchSettings {
     bool platformer = false;
     bool twoPlayer = false; // Independent P2 controls. Shared dual uses false.
+    bool prefixReplay = false; // Reconstruct branches from reset; no snapshots.
     std::vector<std::uint32_t> actionTicks = {1, 2, 4, 8, 16, 32};
-    std::size_t beamWidth = 12; // Snapshot-bearing states per progress bucket.
+    std::size_t beamWidth = 12; // Retained states per progress bucket.
     std::size_t progressBuckets = 16; // Equal bands across [0, 100].
     std::chrono::milliseconds maxWallTime{30'000}; // Cumulative time inside pump().
-    std::uint64_t maxSimTicks = 250'000; // Search and replay combined.
-    std::size_t maxSnapshots = 256;
+    std::uint64_t maxSimTicks = 250'000; // Search, reconstruction, and validation combined.
+    std::size_t maxSnapshots = 256; // Retained state cap in prefix mode.
     std::size_t maxMemoryBytes = 128 * 1024 * 1024; // Core storage plus reported snapshot bytes.
     std::uint32_t maxRunTicks = 120'000; // Per route, measured from reset.
+    std::size_t maxValidationFailures = 16; // Candidate and prefix failures combined.
+    std::size_t maxRejectedRoutes = 256; // Exact canonical routes; never evicted.
 };
 
 struct SearchStats {
     float bestProgress = 0;
     std::uint64_t explored = 0; // Action trajectories tried, including failed ones.
-    std::uint64_t simulatedTicks = 0; // Total calls to Simulator::step().
+    std::uint64_t rejectedCandidates = 0; // Candidates that failed fresh validation.
+    std::uint64_t dedupSkipped = 0; // Exact rejected routes not validated again.
+    std::uint64_t prefixFailures = 0; // Prefix died or completed before its branch point.
+    std::uint64_t simulatedTicks = 0; // Search, reconstruction, and validation steps.
     std::size_t liveSnapshots = 0;
     std::size_t peakSnapshots = 0;
     std::size_t memoryBytes = 0;

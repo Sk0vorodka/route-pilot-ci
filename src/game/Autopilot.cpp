@@ -1,0 +1,249 @@
+#include "Autopilot.hpp"
+#include "GameSession.hpp"
+
+#include <Geode/Geode.hpp>
+#include <Geode/binding/PlayerObject.hpp>
+#include <memory>
+#include <utility>
+
+using namespace geode::prelude;
+
+namespace pilot {
+namespace {
+    enum class Phase { Claimed, Resetting, Waiting, Running, Complete };
+    struct Prepared {
+        Ref<GJGameLevel> level;
+        SavedRoute route;
+        std::uint64_t generation = 0;
+    };
+    struct Controller {
+        PlayLayer* layer = nullptr; // Native scene owns it, never GameSession.
+        Prepared prepared;
+        RouteCursor cursor;
+        Phase phase = Phase::Claimed;
+        std::uint8_t held = 0;
+        unsigned traces = 0;
+        bool injectedBoundary = false;
+        bool resetSeen = false;
+    };
+    Ref<LevelInfoLayer> s_page;
+    std::uint64_t s_generation = 0;
+    std::optional<Prepared> s_ready;
+    std::optional<Prepared> s_armed;
+    std::unique_ptr<Controller> s_controller;
+    bool s_injecting = false;
+
+    bool compatible(PlayLayer* layer) {
+        return !layer->m_isPracticeMode && !layer->m_isTestMode &&
+            !layer->m_clickBetweenSteps && !layer->m_clickOnSteps &&
+            !layer->m_startPosObject && !layer->m_useReplay;
+    }
+
+    void applyMask(Controller& controller, std::uint8_t mask, bool force = false) {
+        auto layer = controller.layer;
+        if (!layer->m_player1) return;
+        s_injecting = true;
+        for (unsigned i = 0; i < 6; ++i) {
+            bool down = (mask & (1u << i)) != 0;
+            if (force || down != ((controller.held & (1u << i)) != 0)) {
+                layer->handleButton(down, static_cast<int>(i % 3) + 1, i < 3);
+            }
+        }
+        s_injecting = false;
+        controller.held = mask;
+    }
+
+    void stop(char const* reason, bool invalidate) {
+        if (!s_controller) return;
+        auto& controller = *s_controller;
+        applyMask(controller, 0, true);
+        controller.layer->m_queuedButtons.clear();
+        log::info("Native autopilot stopped at tick {}: {}", controller.cursor.tick(), reason);
+        if (invalidate) forgetRoute(controller.prepared.level);
+        s_controller.reset();
+    }
+}
+
+void registerAutopilotPage(LevelInfoLayer* page) {
+    if (s_page == page) return;
+    s_page = page;
+    ++s_generation;
+    s_ready.reset();
+    s_armed.reset();
+}
+
+void clearAutopilotPage(LevelInfoLayer* expected) {
+    if (s_page != expected) return;
+    s_page = nullptr;
+    ++s_generation;
+    s_ready.reset();
+    s_armed.reset();
+}
+
+bool readyRoute(GJGameLevel* level, SavedRoute const& route) {
+    if (!s_page || !level || s_page->m_level != level || !isSessionHost(s_page) ||
+        level->m_levelString.empty() || route.fingerprint != levelFingerprint(level)) return false;
+    RouteCursor validation;
+    if (!validation.prepare(route.actions, route.ticks)) return false;
+    s_ready = Prepared{level, route, s_generation};
+    return true;
+}
+
+bool launchPreparedRoute(CCObject* sender) {
+    if (!s_ready || !s_page || !isSessionHost(s_page) || s_page->m_isBusy ||
+        s_ready->generation != s_generation || s_page->m_level != s_ready->level ||
+        s_ready->route.fingerprint != levelFingerprint(s_page->m_level)) {
+        s_ready.reset();
+        return false;
+    }
+    auto page = s_page; // Keep alive across the native scene transition.
+    releaseSession(); // Close before PlayLayer creation changes native globals.
+    log::info("Native autopilot launch, page generation {}", s_generation);
+    page->onPlay(sender); // Native checks, download/music flow and scene creation.
+    return true;
+}
+
+void prepareNativePlay(LevelInfoLayer* page) {
+    s_armed.reset();
+    if (!s_ready || !page || s_page != page || !isSessionHost(page) || page->m_isBusy ||
+        s_ready->generation != s_generation || s_ready->level != page->m_level ||
+        s_ready->route.fingerprint != levelFingerprint(page->m_level)) {
+        s_ready.reset();
+        return;
+    }
+    s_armed = std::move(s_ready);
+    s_ready.reset();
+}
+
+void disarmAutopilot(char const* reason) {
+    s_ready.reset();
+    s_armed.reset();
+    stop(reason, false);
+}
+
+bool withNativeResetSeed(PlayLayer* layer, std::uint64_t seed,
+                         std::function<void()> const& reset) {
+    if (!layer || !seed) return false;
+    // resetLevel 0x518eec uses replayRandSeed iff useReplay is true, then
+    // writes both layer RNG and native global RNG before resetting objects.
+    // No checkpoints/practice flags or native replay commands are installed.
+    bool replay = layer->m_useReplay;
+    auto replaySeed = layer->m_replayRandSeed;
+    layer->m_replayRandSeed = seed;
+    layer->m_useReplay = true;
+    struct Restore {
+        PlayLayer* layer;
+        bool replay;
+        std::uint64_t seed;
+        ~Restore() { layer->m_useReplay = replay; layer->m_replayRandSeed = seed; }
+    } restore{layer, replay, replaySeed};
+    reset();
+    bool matched = layer->m_recordSeed == seed;
+    if (!matched) log::warn("Native reset seed mismatch: expected {}, recorded {}", seed, layer->m_recordSeed);
+    return matched;
+}
+
+bool claimAutopilot(PlayLayer* layer, GJGameLevel* level) {
+    if (GameSession::constructing() || !s_armed) return false;
+    auto prepared = std::move(*s_armed);
+    s_armed.reset(); // One shot: even a nonmatching real init cannot retain it.
+    if (!s_page || prepared.generation != s_generation || s_page->m_level != level ||
+        prepared.level != level || prepared.route.fingerprint != levelFingerprint(level)) return false;
+    stop("replaced by a new native play", false);
+    auto controller = std::make_unique<Controller>();
+    controller->layer = layer;
+    controller->prepared = std::move(prepared);
+    if (!controller->cursor.prepare(controller->prepared.route.actions, controller->prepared.route.ticks)) return false;
+    s_controller = std::move(controller);
+    return true;
+}
+
+bool autopilotOwns(GJBaseGameLayer* layer) {
+    return s_controller && s_controller->layer == layer && s_controller->phase != Phase::Complete;
+}
+bool autopilotInjecting() { return s_injecting; }
+
+void autopilotSetup(PlayLayer* layer) {
+    if (!autopilotOwns(layer)) return;
+    if (!compatible(layer)) { stop("practice, start position or CBF/COS input mode is incompatible", false); return; }
+    if (!s_controller->resetSeen) stop("native setup did not pass the seeded full-reset hook", false);
+}
+
+void autopilotReset(PlayLayer* layer, std::function<void()> const& reset) {
+    if (!s_controller || s_controller->layer != layer) { reset(); return; }
+    if (!compatible(layer)) {
+        stop("restart is not a compatible normal-mode full reset", false);
+        reset();
+        return;
+    }
+    auto& controller = *s_controller;
+    controller.phase = Phase::Resetting;
+    controller.injectedBoundary = false;
+    applyMask(controller, 0, true);
+    layer->m_queuedButtons.clear();
+    controller.cursor.rewind();
+    controller.traces = 0;
+    bool matched = withNativeResetSeed(layer, controller.prepared.route.seed, reset);
+    if (!s_controller || s_controller->layer != layer) return;
+    if (!matched) { stop("native reset did not retain the validated seed", true); return; }
+    controller.resetSeen = true;
+    controller.phase = Phase::Waiting;
+    log::info("Native autopilot seeded full reset: seed={}, recorded={}",
+        controller.prepared.route.seed, layer->m_recordSeed);
+}
+
+void autopilotBeforeTick(GJBaseGameLayer* base, float dt, bool half, bool last) {
+    if (!autopilotOwns(base)) return;
+    auto& controller = *s_controller;
+    auto layer = controller.layer;
+    controller.injectedBoundary = false;
+    if (controller.phase == Phase::Claimed || controller.phase == Phase::Resetting) return;
+    if (!compatible(layer)) { stop("native input/physics mode changed", false); return; }
+    if (layer->m_isPaused || !layer->m_started || layer->m_playerDied ||
+        !layer->m_player1 || layer->m_player1->m_isDead) return;
+    if (layer->m_levelEndAnimationStarted) { autopilotCompleted(layer); return; }
+    // Verified native dt=0.25 at a 240-Hz full step. Reject incompatible
+    // subdivision/time scaling instead of inventing a frame accumulator.
+    if (!isLogicalPhysicsTick(dt, half, last) || std::abs(dt - .25f) > .00001f) {
+        stop("native physics boundary is not the validated 240-Hz full step", true);
+        return;
+    }
+    auto mask = controller.cursor.mask();
+    if (!mask) { stop("route exhausted without genuine native completion", true); return; }
+    layer->m_queuedButtons.clear(); // Scope strictly to this real controller.
+    applyMask(controller, *mask);
+    controller.phase = Phase::Running;
+    controller.injectedBoundary = true;
+    if (controller.traces++ < 3) {
+        log::info("Native boundary tick={} dt={} half={} last={} step={} mask={} x={} y={}",
+            controller.cursor.tick(), dt, half, last, layer->m_currentStep,
+            static_cast<int>(*mask), layer->m_player1->getPositionX(), layer->m_player1->getPositionY());
+    }
+}
+
+void autopilotAfterTick(GJBaseGameLayer* layer, float dt, bool half, bool last) {
+    if (!autopilotOwns(layer) || !s_controller->injectedBoundary) return;
+    if (isLogicalPhysicsTick(dt, half, last)) s_controller->cursor.consume();
+    s_controller->injectedBoundary = false;
+}
+
+void autopilotDied(PlayLayer* layer) {
+    if (autopilotOwns(layer) && s_controller->phase == Phase::Running) {
+        stop("genuine native death; cached route invalidated", true);
+    }
+}
+
+void autopilotCompleted(PlayLayer* layer) {
+    if (!autopilotOwns(layer) || s_controller->phase != Phase::Running) return;
+    auto& controller = *s_controller;
+    applyMask(controller, 0, true);
+    layer->m_queuedButtons.clear();
+    controller.phase = Phase::Complete;
+    log::info("Native completion at route tick {}; native end animation/statistics remain enabled", controller.cursor.tick());
+}
+
+void autopilotQuit(PlayLayer* layer) {
+    if (s_controller && s_controller->layer == layer) stop("native scene exit", false);
+}
+
+} // namespace pilot

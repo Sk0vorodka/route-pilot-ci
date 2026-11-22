@@ -1,5 +1,6 @@
 #include "ui/SolverPopup.hpp"
 #include "game/GameSession.hpp"
+#include "game/Autopilot.hpp"
 
 #include <Geode/Enums.hpp>
 #include <Geode/Geode.hpp>
@@ -24,8 +25,9 @@ class $modify(RoutePilotLevelInfo, LevelInfoLayer) {
 
     void onEnterTransitionDidFinish() override {
         LevelInfoLayer::onEnterTransitionDidFinish();
-        if (!m_level || m_level->m_levelString.empty()) return;
+        pilot::registerAutopilotPage(this);
         pilot::setSessionHost(this);
+        if (!m_level || m_level->m_levelString.empty()) return;
         // Build the hidden simulation while the page is idle. Loading or
         // tearing it down inside a click is what froze the game. The delay
         // lets the enter transition finish first.
@@ -33,18 +35,26 @@ class $modify(RoutePilotLevelInfo, LevelInfoLayer) {
     }
 
     void onExit() override {
-        pilot::releaseSession();
-        pilot::setSessionHost(nullptr);
-        pilot::restoreMenuAudio();
+        this->unschedule(schedule_selector(RoutePilotLevelInfo::precreateSession));
+        if (pilot::isSessionHost(this)) {
+            pilot::releaseSession();
+            pilot::clearSessionHost(this);
+            pilot::restoreMenuAudio();
+        }
+        pilot::clearAutopilotPage(this);
         LevelInfoLayer::onExit();
     }
 
+    void onPlay(CCObject* sender) {
+        this->unschedule(schedule_selector(RoutePilotLevelInfo::precreateSession));
+        pilot::prepareNativePlay(this);
+        if (pilot::isSessionHost(this)) pilot::releaseSession();
+        LevelInfoLayer::onPlay(sender);
+    }
+
     void precreateSession(float) {
-        if (!m_level || m_level->m_levelString.empty()) return;
+        if (!pilot::isSessionHost(this) || !m_level || m_level->m_levelString.empty()) return;
         if (auto session = pilot::acquireSession(m_level)) {
-            // Re-entering the page (for example after closing a replay) runs
-            // the hidden layer's onEnter cascade again: re-quiesce it and
-            // bring the menu music back.
             session->quiesce();
             pilot::restoreMenuAudio();
         }

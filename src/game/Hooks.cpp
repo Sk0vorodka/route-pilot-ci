@@ -1,4 +1,5 @@
 #include "GameSession.hpp"
+#include "Autopilot.hpp"
 
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
@@ -14,9 +15,22 @@ using namespace geode::prelude;
 using pilot::GameSession;
 
 class $modify(PilotPlayLayer, PlayLayer) {
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        bool claimed = pilot::claimAutopilot(this, level);
+        bool initialized = PlayLayer::init(level, dontCreateObjects);
+        if (!initialized && claimed) pilot::autopilotQuit(this);
+        return initialized;
+    }
+
     void setupHasCompleted() {
         PlayLayer::setupHasCompleted();
         if (auto session = GameSession::active()) session->onSetup(this);
+        pilot::autopilotSetup(this);
+    }
+
+    void onExit() override {
+        pilot::autopilotQuit(this);
+        PlayLayer::onExit();
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
@@ -32,7 +46,9 @@ class $modify(PilotPlayLayer, PlayLayer) {
             }
             return;
         }
+        const bool alreadyDead = m_playerDied || (player && player->m_isDead);
         PlayLayer::destroyPlayer(player, object);
+        if (!alreadyDead && (m_playerDied || (player && player->m_isDead))) pilot::autopilotDied(this);
     }
 
     void levelComplete() {
@@ -40,6 +56,7 @@ class $modify(PilotPlayLayer, PlayLayer) {
             session->onComplete();
             return;
         }
+        pilot::autopilotCompleted(this);
         PlayLayer::levelComplete();
     }
 
@@ -48,6 +65,7 @@ class $modify(PilotPlayLayer, PlayLayer) {
             session->onComplete();
             return;
         }
+        pilot::autopilotCompleted(this);
         PlayLayer::playEndAnimationToPos(position);
     }
 
@@ -56,12 +74,13 @@ class $modify(PilotPlayLayer, PlayLayer) {
             session->onComplete();
             return;
         }
+        pilot::autopilotCompleted(this);
         PlayLayer::playPlatformerEndAnimationToPos(position, instant);
     }
 
     void resetLevel() {
         if (auto session = GameSession::owner(this); session && !session->allowReset()) return;
-        PlayLayer::resetLevel();
+        pilot::autopilotReset(this, [this] { PlayLayer::resetLevel(); });
     }
 
     void processCheckpoints() {
@@ -97,17 +116,31 @@ class $modify(PilotPlayLayer, PlayLayer) {
     void startMusic() {
         if (GameSession::silent()) return;
         PlayLayer::startMusic();
+        if (pilot::autopilotOwns(this) && m_level) {
+            log::info("Native autopilot music started: song={} track={} practice={} test={}",
+                m_level->m_songID, m_level->m_audioTrack, m_isPracticeMode, m_isTestMode);
+        }
     }
 
     void onQuit() {
         if (GameSession::owner(this)) return;
+        pilot::autopilotQuit(this);
         PlayLayer::onQuit();
     }
 };
 
 class $modify(PilotBaseLayer, GJBaseGameLayer) {
+    void processCommands(float dt, bool half, bool last) {
+        if (auto session = GameSession::owner(this)) session->beforePhysicsTick(dt, half, last);
+        pilot::autopilotBeforeTick(this, dt, half, last);
+        GJBaseGameLayer::processCommands(dt, half, last);
+        if (auto session = GameSession::owner(this)) session->afterPhysicsTick(dt, half, last);
+        pilot::autopilotAfterTick(this, dt, half, last);
+    }
+
     void handleButton(bool down, int button, bool isPlayer1) {
         if (GameSession::owner(this) && !GameSession::injecting()) return;
+        if (pilot::autopilotOwns(this) && !pilot::autopilotInjecting()) return;
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
     }
 

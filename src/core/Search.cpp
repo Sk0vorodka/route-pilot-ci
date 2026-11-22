@@ -183,14 +183,18 @@ private:
 
     struct Working {
         explicit Working(std::pmr::memory_resource* memory)
-            : durations(memory), bucketSizes(memory), frontier(memory) {}
+            : durations(memory), bucketSizes(memory), frontier(memory),
+              prefix(memory), rejected(memory) {}
 
         std::pmr::vector<std::uint32_t> durations;
         std::pmr::vector<std::size_t> bucketSizes;
         Frontier frontier;
+        std::pmr::vector<Trace const*> prefix;
+        std::pmr::list<std::pmr::vector<Action>> rejected;
     };
 
-    enum class Phase { Ready, Reset, Observe, Root, Select, Restore, Step, Retain,
+    enum class Phase { Ready, Reset, Observe, Root, Select, Restore, PrefixBuild,
+                       PrefixReset, PrefixObserve, PrefixStep, Step, Retain,
                        ReplayReset, ReplayObserve, ReplayStep };
 
     bool work() {
@@ -229,18 +233,47 @@ private:
             selectParent();
             break;
         case Phase::Restore:
+            if (settings_.prefixReplay) {
+                working_->prefix.clear();
+                prefixLink_ = parent_.trace.get();
+                phase_ = Phase::PrefixBuild;
+                break;
+            }
             if (!sim_.restore(parent_.snapshot)) {
                 finish(SearchStatus::SimulatorError);
                 break;
             }
-            if (maskIndex_ + 1 == maskCount_) {
-                // The last mask needs no further restore of this parent.
-                dropSnapshot(parent_);
+            beginAction();
+            break;
+        case Phase::PrefixBuild:
+            if (prefixLink_) {
+                working_->prefix.push_back(prefixLink_);
+                prefixLink_ = prefixLink_->parent.get();
+            } else {
+                prefixIndex_ = working_->prefix.size();
+                prefixTicks_ = 0;
+                phase_ = Phase::PrefixReset;
             }
-            durationIndex_ = 0;
-            actionTicks_ = 0;
-            ++stats_.explored;
-            phase_ = Phase::Step;
+            break;
+        case Phase::PrefixReset:
+            if (!sim_.reset()) {
+                finish(SearchStatus::SimulatorError);
+            } else {
+                phase_ = Phase::PrefixObserve;
+            }
+            break;
+        case Phase::PrefixObserve:
+            last_ = sim_.observe();
+            if (!last_.alive || last_.complete) {
+                discardPrefix();
+            } else if (prefixIndex_ == 0) {
+                beginAction();
+            } else {
+                phase_ = Phase::PrefixStep;
+            }
+            break;
+        case Phase::PrefixStep:
+            prefixStep();
             break;
         case Phase::Step:
             searchStep();
@@ -325,26 +358,68 @@ private:
             --bucketSizes[parent_.bucket];
             frontier.erase(best);
             nextBucket_ = (parent_.bucket + 1) % bucketSizes.size();
-            // The best case from this parent completes on the next tick and
-            // then replays parent_.ticks + 1 ticks. Skip parents the remaining
-            // tick budget can never finish, so shorter alternatives keep the
-            // budget instead of losing it to hopeless exploration.
-            if (settings_.maxSimTicks - stats_.simulatedTicks <
-                    static_cast<std::uint64_t>(parent_.ticks) + 2) {
+            // The best case completes next tick, then validates the full route.
+            // Prefix mode also pays to reconstruct this parent. Skip parents
+            // whose minimum remaining cost cannot fit the tick budget.
+            const auto required = static_cast<std::uint64_t>(parent_.ticks) *
+                (settings_.prefixReplay ? 2u : 1u) + 2;
+            if (settings_.maxSimTicks - stats_.simulatedTicks < required) {
                 hitLimit_ = true;
                 dropSnapshot(parent_);
                 parent_ = {};
                 continue;
             }
             maskIndex_ = 0;
+            parentSlot_ = true;
             phase_ = Phase::Restore;
             return;
         }
     }
 
+    void beginAction() {
+        if (maskIndex_ + 1 == maskCount_) {
+            dropSnapshot(parent_);
+            parentSlot_ = false;
+        }
+        durationIndex_ = 0;
+        actionTicks_ = 0;
+        ++stats_.explored;
+        phase_ = Phase::Step;
+    }
+
+    void discardPrefix() {
+        ++stats_.prefixFailures;
+        if (failureLimitReached()) {
+            finish(SearchStatus::ValidationFailed);
+        } else {
+            nextMask();
+        }
+    }
+
+    void prefixStep() {
+        if (!canStep()) {
+            return;
+        }
+        auto const& action = working_->prefix[prefixIndex_ - 1]->action;
+        last_ = sim_.step(action.mask);
+        if (++prefixTicks_ == action.ticks) {
+            prefixTicks_ = 0;
+            --prefixIndex_;
+        }
+        if (!last_.alive || last_.complete) {
+            discardPrefix();
+        } else if (prefixIndex_ == 0) {
+            working_->prefix.clear();
+            beginAction();
+        }
+    }
+
     void nextMask() {
+        working_->prefix.clear();
+        prefixLink_ = nullptr;
         if (++maskIndex_ == maskCount_) {
             parent_ = {};
+            parentSlot_ = false;
             phase_ = Phase::Select;
         } else {
             phase_ = Phase::Restore;
@@ -371,7 +446,7 @@ private:
         if (last_.complete) {
             const auto replayTicks = static_cast<std::uint64_t>(parent_.ticks) + actionTicks_;
             if (replayTicks <= settings_.maxSimTicks - stats_.simulatedTicks) {
-                beginReplay(std::move(parent_.trace), mask, actionTicks_);
+                beginReplay(parent_.trace, mask, actionTicks_);
             } else {
                 // A shorter alternative may still leave enough ticks for its replay.
                 hitLimit_ = true;
@@ -428,7 +503,7 @@ private:
         std::array<std::size_t, 32> counts{};
         for (auto it = frontier.begin(); it != frontier.end(); ++it)
             if (it->bucket == bucket) ++counts[it->phase & 31];
-        auto const own = phase & 31;
+        const auto own = static_cast<std::size_t>(phase & 31);
         std::size_t bestCount = 0;
         std::uint8_t bestPhase = 0;
         for (std::size_t p = 0; p < 32; ++p) {
@@ -474,7 +549,9 @@ private:
                 erase(rescue);
             }
         }
-        if (stats_.liveSnapshots == settings_.maxSnapshots) {
+        const auto retained = settings_.prefixReplay ?
+            frontier.size() + (parentSlot_ ? 1u : 0u) : stats_.liveSnapshots;
+        if (retained == settings_.maxSnapshots) {
             hitLimit_ = true;
             auto victim = worst(node.bucket, false);
             if (victim == frontier.end()) {
@@ -496,6 +573,10 @@ private:
         // Reserve the node before capture. Count the temporary capture in the
         // peak too. Its byte estimate is available only after capture.
         auto& captured = frontier.emplace_back(std::move(node));
+        if (settings_.prefixReplay) {
+            ++bucketSizes[captured.bucket];
+            return;
+        }
         captured.snapshot = sim_.capture();
         if (!captured.snapshot) {
             finish(SearchStatus::SimulatorError);
@@ -514,13 +595,11 @@ private:
     }
 
     void beginReplay(std::shared_ptr<Trace> trace, std::uint8_t mask, std::uint32_t ticks) {
-        // Keep the frontier alive: a candidate that fails its fresh-replay
-        // validation is discarded, but other candidates (different timings,
-        // different routes) may still validate — aborting the whole search
-        // here produced the reported "100% found but Error" dead end.
-        // Only the completed candidate's own parent is dropped.
-        dropSnapshot(parent_);
-        parent_ = {};
+        // Validation resets the simulator, but untried parent masks still need
+        // their snapshot or trace after a rejected candidate.
+        candidateEmpty_ = ticks == 0 && !trace;
+        working_->prefix.clear();
+        prefixLink_ = nullptr;
         // Count the merged runs first, then allocate the result once. The path
         // remains in reverse parent order until the candidate is complete.
         std::size_t runs = ticks != 0 ? 1 : 0;
@@ -556,14 +635,24 @@ private:
             }
         }
         std::reverse(route_.begin(), route_.end());
+        for (auto const& rejected : working_->rejected) {
+            if (rejected.size() == route_.size() &&
+                std::equal(rejected.begin(), rejected.end(), route_.begin())) {
+                ++stats_.dedupSkipped;
+                resumeSearch();
+                return;
+            }
+        }
         status_ = SearchStatus::Validating;
         phase_ = Phase::ReplayReset;
     }
 
-    void discardCandidate() {
-        // Fresh-replay mismatch: the candidate's route only worked through
-        // checkpoint-restore side effects. Drop it and keep searching —
-        // another candidate may validate from a clean start.
+    bool failureLimitReached() const {
+        return stats_.rejectedCandidates + stats_.prefixFailures >=
+            settings_.maxValidationFailures;
+    }
+
+    void resumeSearch() {
         Route{}.swap(route_);
         memory_.remove(routeBytes_);
         routeBytes_ = 0;
@@ -571,7 +660,22 @@ private:
         replayTicks_ = 0;
         verified_ = false;
         status_ = SearchStatus::Running;
-        phase_ = Phase::Select;
+        nextMask();
+    }
+
+    void discardCandidate() {
+        ++stats_.rejectedCandidates;
+        if (candidateEmpty_ || failureLimitReached()) {
+            finish(SearchStatus::ValidationFailed);
+            return;
+        }
+        if (working_->rejected.size() == settings_.maxRejectedRoutes) {
+            finish(SearchStatus::BudgetExceeded);
+            return;
+        }
+        auto& rejected = working_->rejected.emplace_back();
+        rejected.assign(route_.begin(), route_.end());
+        resumeSearch();
     }
 
     void replayStep() {
@@ -625,6 +729,11 @@ private:
     std::size_t nextBucket_ = 0;
     std::size_t durationIndex_ = 0;
     std::uint32_t actionTicks_ = 0;
+    Trace const* prefixLink_ = nullptr;
+    std::size_t prefixIndex_ = 0;
+    std::uint32_t prefixTicks_ = 0;
+    bool parentSlot_ = false;
+    bool candidateEmpty_ = false;
     Observation last_;
     SearchStatus status_ = SearchStatus::Running;
     Phase phase_ = Phase::Ready;

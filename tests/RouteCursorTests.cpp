@@ -1,0 +1,42 @@
+#include "game/RouteCursor.hpp"
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+namespace {
+void check(bool value, char const* message) {
+    if (!value) throw std::runtime_error(message);
+}
+}
+
+int main() {
+    using namespace pilot;
+    try {
+        RouteCursor cursor;
+        check(cursor.prepare({{1, 1}, {0, 2}, {8, 1}}, 4), "prepare valid route");
+        for (auto expected : {1, 0, 0, 8}) {
+            check(cursor.mask() && *cursor.mask() == expected, "exact edge mask");
+            check(cursor.consume(), "consume once");
+        }
+        check(cursor.tick() == 4 && !cursor.mask() && !cursor.consume(), "terminal boundary");
+        cursor.rewind();
+        check(cursor.tick() == 0 && cursor.mask() == 1, "full restart rewind");
+        check(!cursor.prepare({}, 0), "empty route rejected");
+        check(!cursor.prepare({{1, 0}}, 0), "zero duration rejected");
+        check(!cursor.prepare({{6, 1}}, 1), "contradictory player1 movement rejected");
+        check(!cursor.prepare({{48, 1}}, 1), "contradictory player2 movement rejected");
+        check(!cursor.prepare({{64, 1}}, 1), "unknown button rejected");
+        check(!cursor.prepare({{0, 2}}, 1), "duration mismatch rejected");
+        check(!cursor.prepare({{0, static_cast<unsigned>(RouteCursor::MaxTicks)}, {0, 1}}, RouteCursor::MaxTicks + 1), "bounded duration");
+        check(isLogicalPhysicsTick(.25f, false, false), "nonfinal native substep counts");
+        check(isLogicalPhysicsTick(.25f, false, true), "final native substep counts");
+        check(!isLogicalPhysicsTick(.125f, true, false), "CBF half step does not count");
+        check(!isLogicalPhysicsTick(0, false, true), "zero delta does not count");
+        check(!isLogicalPhysicsTick(-1, false, false), "negative delta does not count");
+        check(!isLogicalPhysicsTick(std::numeric_limits<float>::quiet_NaN(), false, false), "nonfinite delta rejected");
+        std::cout << "Route cursor/native boundary tests passed\n";
+    } catch (std::exception const& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

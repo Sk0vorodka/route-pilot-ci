@@ -27,6 +27,7 @@ struct World {
     std::uint32_t tick = 0;
     std::uint8_t held = 0;
     bool decoy = false;
+    bool restored = false;
 };
 
 struct Toy final : Simulator {
@@ -48,6 +49,7 @@ struct Toy final : Simulator {
         world = {};
         world.observation = initial;
         ++resets;
+        if (onReset) onReset(world, resets);
         return resetWorks;
     }
     Observation observe() const override { return world.observation; }
@@ -62,6 +64,7 @@ struct Toy final : Simulator {
             return false;
         }
         world = saved->world;
+        world.restored = true;
         return true;
     }
     Observation step(std::uint8_t mask) override {
@@ -89,6 +92,7 @@ struct Toy final : Simulator {
     }
 
     std::function<void(World&, std::uint8_t)> transition;
+    std::function<void(World&, std::size_t)> onReset;
     World world;
     Observation initial;
     std::array<bool, 64> masks{};
@@ -379,8 +383,8 @@ void cancellationAndBudgets() {
 }
 
 void validationAndFailures() {
-    // Every completing candidate fails its fresh replay: the frontier drains
-    // and the search reports exhaustion instead of a fatal validation error.
+    // This simulator has one candidate, whose first fresh replay fails.
+    // The remaining parent mask dies, so the frontier drains.
     auto sim = exact({1, 0});
     sim.mismatch = true;
     Search search(sim);
@@ -442,9 +446,274 @@ void rejectedCandidateKeepsSearching() {
     }
     CHECK(search.status() == SearchStatus::Solved);
     CHECK(sawValidation && sawRecovery);
-    CHECK(search.solution() == Route{{0, 2}});
+    CHECK(search.solution() == Route{{1, 2}});
+    CHECK(search.stats().rejectedCandidates == 1);
     CHECK(twoRoutes.resets == 3 && twoRoutes.world.tick == 2 && twoRoutes.live == 0);
     CHECK(search.stats().bestProgress == 100.0f);
+}
+
+void parentMasksSurviveValidation() {
+    Toy root{[](World& world, std::uint8_t mask) {
+        world.observation.complete = world.restored || mask == 1;
+    }};
+    SearchSettings settings;
+    settings.actionTicks = {1};
+    Search rootSearch(root, settings);
+    CHECK(run(rootSearch, 1) == SearchStatus::Solved);
+    CHECK(rootSearch.solution() == Route{{1, 1}});
+    CHECK(rootSearch.stats().rejectedCandidates == 1);
+    CHECK(rootSearch.stats().dedupSkipped == 0 && rootSearch.stats().explored == 2);
+    CHECK(root.resets == 3 && root.restores == 2 && root.live == 0);
+
+    Toy deep{[](World& world, std::uint8_t mask) {
+        auto& obs = world.observation;
+        obs.progress = 25.0f * static_cast<float>(world.tick);
+        if (world.tick <= 2) {
+            obs.alive = mask == (world.tick == 1 ? 1 : 0);
+        } else {
+            obs.complete = world.restored || mask == 1;
+        }
+    }};
+    Search deepSearch(deep, settings);
+    CHECK(run(deepSearch, 1) == SearchStatus::Solved);
+    CHECK(deepSearch.solution() == Route{{1, 1}, {0, 1}, {1, 1}});
+    CHECK(deepSearch.stats().rejectedCandidates == 1);
+    CHECK(deepSearch.stats().memoryBytes == deepSearch.solution().capacity() * sizeof(Action));
+    CHECK(deep.live == 0);
+}
+
+Toy stableInvalid(std::uint32_t completionTick) {
+    return Toy{[completionTick](World& world, std::uint8_t) {
+        world.observation.progress = 100.0f * static_cast<float>(world.tick) /
+            static_cast<float>(completionTick);
+        world.observation.complete = world.restored && world.tick == completionTick;
+    }};
+}
+
+void canonicalRejectedRoutes() {
+    auto sim = stableInvalid(3);
+    SearchSettings settings;
+    settings.actionTicks = {1, 2, 3};
+    settings.maxRunTicks = 3;
+    Search search(sim, settings);
+    CHECK(run(search, 1) == SearchStatus::Exhausted);
+    CHECK(search.stats().rejectedCandidates == 8); // All three-tick binary routes.
+    CHECK(search.stats().dedupSkipped > 0); // Different action partitions, same route.
+    CHECK(search.stats().explored > search.stats().rejectedCandidates);
+    CHECK(sim.resets == 9 && sim.live == 0);
+    CHECK(search.stats().memoryBytes == 0);
+    CHECK(search.stats().peakMemoryBytes <= settings.maxMemoryBytes);
+
+    auto same = stableInvalid(3);
+    Search unsliced(same, settings);
+    CHECK(run(unsliced) == search.status());
+    CHECK(unsliced.stats().simulatedTicks == search.stats().simulatedTicks);
+    CHECK(unsliced.stats().rejectedCandidates == search.stats().rejectedCandidates);
+    CHECK(unsliced.stats().dedupSkipped == search.stats().dedupSkipped);
+
+    settings.maxRejectedRoutes = 2;
+    auto capped = stableInvalid(3);
+    Search routeLimited(capped, settings);
+    CHECK(run(routeLimited, 1) == SearchStatus::BudgetExceeded);
+    CHECK(routeLimited.stats().rejectedCandidates == 3);
+    CHECK(capped.live == 0 && routeLimited.stats().memoryBytes == 0);
+
+    settings.maxRejectedRoutes = 256;
+    settings.maxMemoryBytes = search.stats().peakMemoryBytes - 1;
+    auto expensive = stableInvalid(3);
+    Search memoryLimited(expensive, settings);
+    CHECK(run(memoryLimited, 1) == SearchStatus::BudgetExceeded);
+    CHECK(memoryLimited.stats().peakMemoryBytes <= settings.maxMemoryBytes);
+    CHECK(expensive.live == 0 && memoryLimited.stats().memoryBytes == 0);
+}
+
+void validationFailureBound() {
+    auto sim = stableInvalid(6);
+    SearchSettings settings;
+    settings.actionTicks = {1};
+    settings.maxRunTicks = 6;
+    settings.maxValidationFailures = 8;
+    Search search(sim, settings);
+    CHECK(run(search, 1) == SearchStatus::ValidationFailed);
+    CHECK(search.stats().rejectedCandidates == 8);
+    CHECK(sim.resets == 9 && sim.ticks < 500);
+    CHECK(sim.live == 0 && search.stats().memoryBytes == 0);
+
+    Toy empty{[](World&, std::uint8_t) { CHECK(false); }};
+    empty.onReset = [](World& world, std::size_t resets) {
+        world.observation.complete = resets == 1;
+    };
+    Search emptySearch(empty);
+    CHECK(run(emptySearch, 1) == SearchStatus::ValidationFailed);
+    CHECK(emptySearch.stats().rejectedCandidates == 1);
+    CHECK(empty.resets == 2 && empty.ticks == 0 && empty.captures == 0);
+    CHECK(emptySearch.stats().memoryBytes == 0);
+}
+
+void prefixReplayAndBudgets() {
+    SearchSettings settings;
+    settings.prefixReplay = true;
+    settings.actionTicks = {1, 2, 4};
+    settings.maxRunTicks = 6;
+    auto sim = exact({1, 1, 1, 0, 0, 1});
+    sim.captureWorks = false;
+    sim.restoreWorks = false;
+    Search search(sim, settings);
+    CHECK(run(search, 1) == SearchStatus::Solved);
+    CHECK(search.solution() == Route{{1, 3}, {0, 2}, {1, 1}});
+    CHECK(sim.captures == 0 && sim.restores == 0 && sim.resets > 2);
+    CHECK(search.stats().liveSnapshots == 0 && search.stats().peakSnapshots == 0);
+    CHECK(search.stats().simulatedTicks == sim.ticks);
+    CHECK(search.stats().memoryBytes == search.solution().capacity() * sizeof(Action));
+
+    auto same = exact({1, 1, 1, 0, 0, 1});
+    Search unsliced(same, settings);
+    CHECK(run(unsliced) == SearchStatus::Solved);
+    CHECK(unsliced.solution() == search.solution());
+    CHECK(unsliced.stats().simulatedTicks == search.stats().simulatedTicks);
+
+    Toy resetOnly{[](World& world, std::uint8_t mask) {
+        world.observation.complete = !world.restored && mask == 0;
+    }};
+    Search rootReset(resetOnly, settings);
+    CHECK(run(rootReset, 1) == SearchStatus::Solved);
+    CHECK(rootReset.solution() == Route{{0, 1}});
+    CHECK(resetOnly.resets == 3 && resetOnly.captures == 0 && resetOnly.restores == 0);
+
+    Toy alternative{[](World& world, std::uint8_t) { world.observation.complete = true; }};
+    alternative.mismatch = true;
+    Search recovered(alternative, settings);
+    CHECK(run(recovered, 1) == SearchStatus::Solved);
+    CHECK(recovered.solution() == Route{{1, 1}});
+    CHECK(recovered.stats().rejectedCandidates == 1);
+    CHECK(recovered.stats().prefixFailures == 0 && recovered.stats().explored == 2);
+    CHECK(alternative.captures == 0 && alternative.restores == 0);
+
+    settings.actionTicks = {1};
+    settings.maxSnapshots = 1;
+    auto pruned = exact({0, 1});
+    Search stateLimited(pruned, settings);
+    CHECK(run(stateLimited, 1) == SearchStatus::BudgetExceeded);
+    CHECK(pruned.captures == 0 && pruned.restores == 0);
+    CHECK(stateLimited.stats().memoryBytes == 0);
+    settings.maxSnapshots = 2;
+    auto retained = exact({0, 1});
+    Search stateEnough(retained, settings);
+    CHECK(run(stateEnough, 1) == SearchStatus::Solved);
+    CHECK(stateEnough.solution() == Route{{0, 1}, {1, 1}});
+    settings.maxSnapshots = 256;
+    settings.maxSimTicks = 8;
+    auto fits = exact({1, 1});
+    Search enough(fits, settings);
+    CHECK(run(enough, 1) == SearchStatus::Solved);
+    CHECK(fits.ticks == 8 && enough.stats().simulatedTicks == 8);
+    settings.maxSimTicks = 7;
+    auto limited = exact({1, 1});
+    Search tickLimited(limited, settings);
+    CHECK(run(tickLimited, 1) == SearchStatus::BudgetExceeded);
+    CHECK(limited.ticks <= 7 && tickLimited.stats().memoryBytes == 0);
+
+    settings.maxSimTicks = 250'000;
+    settings.actionTicks = {1, 8};
+    settings.maxRunTicks = 12;
+    const auto longer = [] {
+        return Toy{[](World& world, std::uint8_t mask) {
+            world.observation.alive = mask == (world.tick <= 8 ? 1 : 0);
+            world.observation.progress = 8.0f * static_cast<float>(world.tick);
+            world.observation.complete = world.observation.alive && world.tick == 12;
+        }};
+    };
+    auto cancelledSim = longer();
+    Search cancelled(cancelledSim, settings);
+    for (int i = 0; i != 500 && cancelledSim.world.tick != 8; ++i) {
+        cancelled.pump(1u);
+    }
+    CHECK(cancelledSim.world.tick == 8 && active(cancelled.status()));
+    const auto beforeReset = cancelledSim.resets;
+    for (int i = 0; i != 500 && cancelledSim.resets == beforeReset; ++i) {
+        cancelled.pump(1u);
+    }
+    CHECK(cancelledSim.resets > beforeReset && cancelledSim.world.tick == 1);
+    const auto ticks = cancelledSim.ticks;
+    cancelled.cancel();
+    CHECK(cancelled.pump(100u) == SearchStatus::Cancelled);
+    CHECK(cancelledSim.ticks == ticks && cancelled.stats().memoryBytes == 0);
+
+    auto slow = longer();
+    Search sliced(slow, settings);
+    for (int i = 0; i != 500 && slow.world.tick != 8; ++i) {
+        sliced.pump(1u);
+    }
+    const auto resets = slow.resets;
+    for (int i = 0; i != 500 && slow.resets == resets; ++i) {
+        sliced.pump(1u);
+    }
+    CHECK(slow.world.tick == 1 && active(sliced.status()));
+    slow.stepTime = 8ms;
+    const auto before = slow.ticks;
+    CHECK(sliced.pump(2ms) == SearchStatus::Running);
+    CHECK(slow.ticks == before + 1 && slow.world.tick == 2);
+    sliced.cancel();
+    CHECK(sliced.stats().memoryBytes == 0);
+
+    auto timeout = longer();
+    settings.maxWallTime = 100ms;
+    Search wallLimited(timeout, settings);
+    for (int i = 0; i != 500 && timeout.world.tick != 8; ++i) {
+        wallLimited.pump(1u);
+    }
+    const auto timeoutResets = timeout.resets;
+    for (int i = 0; i != 500 && timeout.resets == timeoutResets; ++i) {
+        wallLimited.pump(1u);
+    }
+    CHECK(timeout.world.tick == 1 && active(wallLimited.status()));
+    timeout.stepTime = 150ms;
+    const auto timeoutTicks = timeout.ticks;
+    CHECK(wallLimited.pump(500ms) == SearchStatus::BudgetExceeded);
+    CHECK(timeout.ticks == timeoutTicks + 1 && wallLimited.stats().memoryBytes == 0);
+}
+
+void nondeterministicPrefixFailures() {
+    SearchSettings settings;
+    settings.prefixReplay = true;
+    settings.actionTicks = {1};
+    settings.maxRunTicks = 3;
+    settings.maxValidationFailures = 2;
+    Toy unstable{[](World& world, std::uint8_t) {
+        world.observation.alive = !world.decoy;
+        world.observation.progress = 50;
+    }};
+    unstable.onReset = [](World& world, std::size_t resets) { world.decoy = resets > 3; };
+    Search search(unstable, settings);
+    CHECK(run(search, 1) == SearchStatus::ValidationFailed);
+    CHECK(search.stats().prefixFailures == 2 && search.stats().rejectedCandidates == 0);
+    CHECK(unstable.captures == 0 && unstable.restores == 0 && unstable.ticks == 4);
+    CHECK(search.stats().memoryBytes == 0);
+
+    Toy premature{[](World& world, std::uint8_t) {
+        world.observation.complete = world.decoy;
+        world.observation.progress = 50;
+    }};
+    premature.onReset = unstable.onReset;
+    Search completedPrefix(premature, settings);
+    CHECK(run(completedPrefix, 1) == SearchStatus::ValidationFailed);
+    CHECK(completedPrefix.stats().prefixFailures == 2);
+    CHECK(completedPrefix.stats().rejectedCandidates == 0 && completedPrefix.solution().empty());
+
+    Toy invalidRoot{[](World&, std::uint8_t) { CHECK(false); }};
+    invalidRoot.onReset = [](World& world, std::size_t resets) {
+        world.observation.alive = resets == 1;
+    };
+    Search changedReset(invalidRoot, settings);
+    CHECK(run(changedReset, 1) == SearchStatus::ValidationFailed);
+    CHECK(changedReset.stats().prefixFailures == 2 && invalidRoot.ticks == 0);
+
+    auto mismatched = exact({1, 0});
+    mismatched.mismatch = true;
+    Search candidate(mismatched, settings);
+    CHECK(run(candidate, 1) == SearchStatus::Exhausted);
+    CHECK(candidate.stats().rejectedCandidates == 1);
+    CHECK(candidate.stats().prefixFailures == 0 && mismatched.captures == 0);
 }
 
 } // namespace
@@ -460,5 +729,10 @@ int main() {
     cancellationAndBudgets();
     validationAndFailures();
     rejectedCandidateKeepsSearching();
+    parentMasksSurviveValidation();
+    canonicalRejectedRoutes();
+    validationFailureBound();
+    prefixReplayAndBudgets();
+    nondeterministicPrefixFailures();
     std::cout << "All Route Pilot search tests passed\n";
 }

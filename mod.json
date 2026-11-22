@@ -1,11 +1,11 @@
 {
     "geode": "6.0.0-beta.1",
     "gd": { "win": "2.2091" },
-    "version": "v0.4.1",
+    "version": "v0.5.0",
     "id": "artem.route_pilot",
     "name": "Route Pilot",
     "developer": "artem",
-    "description": "Searches for an input route in a hidden game simulation and plays verified routes locally.",
+    "description": "Studies normal-mode input routes and drives the original level's Play flow with an internal autopilot.",
     "tags": ["offline", "utility", "gameplay"],
     "settings": {
         "search-seconds": {

@@ -1,5 +1,6 @@
 #include "RouteStore.hpp"
 #include "game/GameSession.hpp"
+#include "game/RouteCursor.hpp"
 
 #include <Geode/Geode.hpp>
 #include <fstream>
@@ -27,12 +28,14 @@ std::string levelFingerprint(GJGameLevel* level) {
         hash ^= 0xff;
         hash *= 1099511628211ull;
     };
-    add("GD2.2091/Geode6.0.0-beta.1/RoutePilot1/240");
+    add("GD2.2091/Geode6.0.0-beta.1/RoutePilot2/240");
+    add(NativeRoutePolicy);
     add(level->m_levelString);
     add(std::to_string(level->m_levelVersion));
     add(std::to_string(level->m_audioTrack));
     add(std::to_string(level->m_songID));
     add(std::to_string(level->m_twoPlayerMode));
+    add(std::to_string(level->m_lowDetailMode));
     add(std::to_string(level->m_lowDetailModeToggled));
     std::ostringstream out;
     out << std::hex << std::setw(16) << std::setfill('0') << hash;
@@ -51,7 +54,8 @@ std::optional<SavedRoute> loadRoute(GJGameLevel* level) {
         auto parsed = matjson::parse(data);
         if (!parsed) return {};
         auto const& json = parsed.unwrap();
-        if (json["format"].asInt().unwrapOr(0) != RouteFormat ||
+        if (json["format"].asInt().unwrapOr(0) != NativeRouteFormat ||
+            json["policy"].asString().unwrapOr("") != NativeRoutePolicy ||
             json["fingerprint"].asString().unwrapOr("") != levelFingerprint(level) ||
             json["tick-rate"].asInt().unwrapOr(0) != 240) return {};
         auto actions = json["actions"].asArray();
@@ -82,7 +86,8 @@ bool saveRoute(GJGameLevel* level, SavedRoute const& route) {
     if (!Mod::get()->getSettingValue<bool>("cache-routes")) return true;
     try {
         auto json = matjson::Value::object();
-        json["format"] = RouteFormat;
+        json["format"] = NativeRouteFormat;
+        json["policy"] = NativeRoutePolicy;
         json["fingerprint"] = levelFingerprint(level);
         json["tick-rate"] = 240;
         json["seed"] = std::to_string(route.seed);

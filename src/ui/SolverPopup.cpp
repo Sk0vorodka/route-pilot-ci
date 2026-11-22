@@ -1,6 +1,7 @@
 #include "ui/SolverPopup.hpp"
 
 #include "game/GameSession.hpp"
+#include "game/Autopilot.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
@@ -151,6 +152,13 @@ void SolverPopup::beginAttempt(bool tryCache) {
 }
 
 void SolverPopup::update(float) {
+    Ref<SolverPopup> keepAlive(this);
+    if (m_updating || m_phase == Phase::Closing) return;
+    m_updating = true;
+    struct UpdateGuard {
+        bool& updating;
+        ~UpdateGuard() { updating = false; }
+    } guard{m_updating};
     try {
         if (m_warmupFrames > 0) {
             // The popup must finish painting at normal FPS before the first
@@ -217,13 +225,11 @@ void SolverPopup::startSearch(char const* detail) {
     m_session->setSeed(m_seed);
     m_stats = {};
     SearchSettings settings;
+    settings.prefixReplay = true;
     auto layer = m_session->layer();
     settings.platformer = layer->m_isPlatformer;
     settings.twoPlayer = m_session->level()->m_twoPlayerMode;
-    // Memory-budget guards: the snapshot estimate is conservative, so cap
-    // the band width and the live-snapshot count regardless of the
-    // frontier-size user setting — trigger-heavy levels would otherwise
-    // push real memory far past maxMemoryBytes and freeze the game.
+    // Prefix replay never consumes native practice checkpoints.
     settings.maxSnapshots = std::min<std::size_t>(m_frontierSize, 512);
     settings.beamWidth = std::clamp<std::size_t>(
         m_frontierSize / settings.progressBuckets, std::size_t{2}, std::size_t{48});
@@ -238,12 +244,8 @@ void SolverPopup::startSearch(char const* detail) {
 }
 
 void SolverPopup::pumpSearch() {
-    // Turbo: bursts of simulation with the Windows message queue pumped
-    // between slices, capped so a frame never disappears for long. A single
-    // heavy indivisible game call (checkpoint capture, restore) can still
-    // overrun a slice — the frame returns right after it and the overrun is
-    // logged once for diagnostics.
-    const auto burstEnd = Clock::now() + 100ms;
+    // Leave room for the renderer between bounded simulation slices.
+    const auto burstEnd = Clock::now() + m_workSlice;
     bool longStepWarned = false;
     while (m_search && searchActive(m_search->status()) &&
            Clock::now() < burstEnd && Clock::now() < m_deadline) {
@@ -267,6 +269,10 @@ void SolverPopup::pumpSearch() {
     if (!m_search) return; // cancelled from inside the burst (Cancel button)
     auto status = m_search->status();
     m_stats = m_search->stats();
+    if (!m_session->error().empty()) {
+        finish(Phase::Error, m_session->error().c_str());
+        return;
+    }
     switch (status) {
         case SearchStatus::Running:
             // A candidate was rejected during validation and the search
@@ -297,7 +303,7 @@ void SolverPopup::pumpSearch() {
             finish(Phase::Limit, "The search reached its time, tick, or memory limit.");
             break;
         case SearchStatus::ValidationFailed:
-            finish(Phase::Error, "The candidate did not finish on a fresh replay.");
+            finish(Phase::Error, "Normal replay is inconsistent. The route was not accepted.");
             break;
         case SearchStatus::SimulatorError: {
             auto error = m_session->error();
@@ -313,14 +319,14 @@ void SolverPopup::pumpSearch() {
 void SolverPopup::pumpCachedRoute() {
     auto end = std::min(m_deadline, Clock::now() + m_workSlice);
     auto status = m_cursor.status(m_cached->actions);
-    while (status == RouteCursor::Status::Running && Clock::now() < end) {
+    while (status == ValidationCursor::Status::Running && Clock::now() < end) {
         status = m_cursor.step(*m_session, m_cached->actions);
         ++m_stats.simulatedTicks;
         m_stats.bestProgress = std::max(m_stats.bestProgress, observedPercent(m_cursor.observation()));
     }
-    if (status == RouteCursor::Status::Complete) {
+    if (status == ValidationCursor::Status::Complete) {
         acceptRoute(std::move(*m_cached), true);
-    } else if (status == RouteCursor::Status::Mismatch) {
+    } else if (status == ValidationCursor::Status::Mismatch) {
         forgetRoute(m_level);
         m_cached.reset();
         startSearch("The saved route failed verification. Searching again.");
@@ -328,20 +334,26 @@ void SolverPopup::pumpCachedRoute() {
 }
 
 void SolverPopup::acceptRoute(SavedRoute route, bool fromCache) {
+    if (!pilot::readyRoute(m_level, route)) {
+        finish(Phase::Error, "The level page changed. Study the current level again.");
+        return;
+    }
     m_stats.bestProgress = 100.f;
     m_verified.emplace(std::move(route));
-    char const* detail = fromCache ? "Saved route verified. Ready to replay." : "Route verified. Ready to replay.";
+    char const* detail = "Normal route verified. Use the level's Play button.";
     if (!fromCache && m_cacheRoutes && !saveRoute(m_level, *m_verified)) {
         detail = "Route verified. The cache could not be saved.";
     }
     finish(Phase::Solved, detail);
+    refreshStats();
 }
 
 void SolverPopup::finish(Phase phase, char const* detail) {
     unscheduleUpdate();
     const auto elapsed = std::chrono::duration<double>(Clock::now() - m_started).count();
-    log::info("Route Pilot search finished [{}]: best {:.1f}%, explored {}, {} simulated ticks, {:.1f}s.",
-        detail, m_stats.bestProgress, m_stats.explored, m_stats.simulatedTicks, elapsed);
+    log::info("Route Pilot search finished [{}]: best {:.1f}%, explored {}, rejected {}, duplicates {}, prefix failures {}, {} simulated ticks, {:.1f}s.",
+        detail, m_stats.bestProgress, m_stats.explored, m_stats.rejectedCandidates,
+        m_stats.dedupSkipped, m_stats.prefixFailures, m_stats.simulatedTicks, elapsed);
     char const* title = phase == Phase::Solved ? "Solved" : phase == Phase::Limit ? "Limit reached" : "Error";
     setPhase(phase, title, detail);
     refreshStats();
@@ -362,7 +374,9 @@ void SolverPopup::setPhase(Phase phase, char const* title, char const* detail) {
 
 void SolverPopup::refreshStats() {
     auto elapsed = std::chrono::duration<double>(Clock::now() - m_started).count();
-    m_bestLabel->setString(fmt::format("Best: {:.1f}%", m_stats.bestProgress).c_str());
+    auto verified = m_phase == Phase::Solved;
+    m_bestLabel->setString(fmt::format("{}: {:.1f}%",
+        verified ? "Verified" : "Explored best", m_stats.bestProgress).c_str());
     m_exploredLabel->setString(fmt::format("Explored: {}", m_stats.explored).c_str());
     m_elapsedLabel->setString(fmt::format("Elapsed: {:.1f} s", elapsed).c_str());
     if (m_progress->getProgress() != m_stats.bestProgress) {
@@ -385,22 +399,11 @@ void SolverPopup::onRetry(CCObject*) {
 void SolverPopup::onPlay(CCObject* sender) {
     if (m_phase != Phase::Solved || !m_verified || !m_level) return;
     Ref<SolverPopup> keepAlive(this);
-    Ref<CCScene> origin(CCDirector::get()->getRunningScene());
-    Ref<GJGameLevel> level(m_level);
-    auto route = *m_verified;
     onClose(sender);
-    // The touch handler and popup close finish before a new scene enters.
-    queueInMainThread([origin, level, route = std::move(route)]() mutable {
-        auto director = CCDirector::get();
-        if (!origin || director->getRunningScene() != origin.data()) return;
-        auto scene = CCScene::create();
-        auto replay = ReplayLayer::create(level, std::move(route));
-        if (!scene || !replay) {
-            FLAlertLayer::create("Route Pilot", "Could not open the replay.", "OK")->show();
-            return;
+    queueInMainThread([] {
+        if (!pilot::launchPreparedRoute(nullptr)) {
+            FLAlertLayer::create("Route Pilot", "The level page is no longer ready to play.", "OK")->show();
         }
-        scene->addChild(replay);
-        director->pushScene(scene);
     });
 }
 
@@ -416,6 +419,7 @@ void SolverPopup::onClose(CCObject* sender) {
 }
 
 void SolverPopup::onExit() {
+    m_phase = Phase::Closing;
     unscheduleUpdate();
     stopSearch();
     m_session.reset();
