@@ -24,6 +24,37 @@ namespace {
     thread_local GameSession* currentSession = nullptr;
     std::unordered_map<GJBaseGameLayer*, GameSession*> sessions;
 
+    // The hidden level flags the view as in gameplay and hides the cursor
+    // along paths that are inlined and cannot be hooked. 2.2 obeys the GLFW
+    // cursor mode set by CCEGLView::showCursor(bool) (libcocos2d.dll,
+    // RVA 0x7BAD0 — absent from bindings, found by the second-opinion
+    // disassembly), so drive that API directly at lifecycle points instead
+    // of fighting WinAPI per frame.
+    void* glViewHandle() {
+        return reinterpret_cast<void*>(CCEGLView::sharedOpenGLView());
+    }
+
+    bool gameplayActiveFlag() {
+        auto view = reinterpret_cast<std::uint8_t*>(glViewHandle());
+        // PlayLayer::init / ~PlayLayer read-write this byte directly
+        // (G+0x503A7F / G+0x5036D7).
+        return view && *(view + 0xED) != 0;
+    }
+
+    void setGameplayActive(bool active) {
+        auto view = reinterpret_cast<std::uint8_t*>(glViewHandle());
+        if (view) *(view + 0xED) = active ? 1 : 0;
+    }
+
+    void cocosShowCursor(bool show) {
+        auto view = glViewHandle();
+        auto base = GetModuleHandleA("libcocos2d.dll");
+        if (!view || !base) return;
+        auto call = reinterpret_cast<void(__cdecl*)(void*, bool)>(
+            reinterpret_cast<std::uintptr_t>(base) + 0x7BAD0);
+        call(view, show);
+    }
+
     GJGameLevel* copyLevel(GJGameLevel* source) {
         auto copy = GJGameLevel::create();
         if (!copy) return nullptr;
@@ -514,39 +545,6 @@ std::shared_ptr<GameSession> pilot::acquireSession(GJGameLevel* level) {
 void pilot::releaseSession() {
     s_session.reset();
     s_sessionFingerprint.clear();
-}
-
-namespace {
-    // The hidden level flags the view as in gameplay and hides the cursor
-    // along paths that are inlined and cannot be hooked. 2.2 obeys the GLFW
-    // cursor mode set by CCEGLView::showCursor(bool) (libcocos2d.dll,
-    // RVA 0x7BAD0 — absent from bindings, found by the second-opinion
-    // disassembly), so drive that API directly at lifecycle points instead
-    // of fighting WinAPI per frame.
-    void* glViewHandle() {
-        return reinterpret_cast<void*>(CCEGLView::sharedOpenGLView());
-    }
-
-    bool gameplayActiveFlag() {
-        auto view = reinterpret_cast<std::uint8_t*>(glViewHandle());
-        // PlayLayer::init / ~PlayLayer read-write this byte directly
-        // (G+0x503A7F / G+0x5036D7).
-        return view && *(view + 0xED) != 0;
-    }
-
-    void setGameplayActive(bool active) {
-        auto view = reinterpret_cast<std::uint8_t*>(glViewHandle());
-        if (view) *(view + 0xED) = active ? 1 : 0;
-    }
-
-    void cocosShowCursor(bool show) {
-        auto view = glViewHandle();
-        auto base = GetModuleHandleA("libcocos2d.dll");
-        if (!view || !base) return;
-        auto call = reinterpret_cast<void(__cdecl*)(void*, bool)>(
-            reinterpret_cast<std::uintptr_t>(base) + 0x7BAD0);
-        call(view, show);
-    }
 }
 
 void pilot::restoreMenuAudio() {
