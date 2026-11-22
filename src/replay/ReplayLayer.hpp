@@ -16,10 +16,16 @@ public:
     Status status(Route const& actions) const;
     Status step(GameSession& session, Route const& actions);
     Observation const& observation() const { return m_observation; }
+    // Player position observed at each route tick, index == tick. Used by the
+    // autopilot to locate the first divergence between study and real play.
+    std::vector<float> const& pathX() const { return m_pathX; }
+    std::vector<float> const& pathY() const { return m_pathY; }
 
 private:
     RouteCursor m_cursor;
     Observation m_observation;
+    std::vector<float> m_pathX;
+    std::vector<float> m_pathY;
 };
 
 } // namespace pilot

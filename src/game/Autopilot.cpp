@@ -17,6 +17,8 @@ namespace {
         std::uint64_t generation = 0;
         bool clickBetweenSteps = false;
         bool clickOnSteps = false;
+        std::vector<float> pathX; // Expected player x per route tick (pathX[0] = spawn).
+        std::vector<float> pathY;
     };
     struct Controller {
         PlayLayer* layer = nullptr; // Native scene owns it, never GameSession.
@@ -29,6 +31,7 @@ namespace {
         bool appliedThisUpdate = false;
         bool injectedBoundary = false;
         bool resetSeen = false;
+        bool divergenceLogged = false;
     };
     // Explicitly cleared by the pre-purge hook, never from DLL teardown.
     auto& s_page = *new Ref<LevelInfoLayer>;
@@ -97,7 +100,8 @@ bool readyRoute(GJGameLevel* level, SavedRoute const& route, PlayLayer const* st
     // The studied flags come from the hidden layer's own native init — the
     // same code path the real play uses — so they mirror it exactly.
     s_ready = Prepared{level, route, s_generation,
-        studyLayer->m_clickBetweenSteps, studyLayer->m_clickOnSteps};
+        studyLayer->m_clickBetweenSteps, studyLayer->m_clickOnSteps,
+        route.pathX, route.pathY};
     return true;
 }
 
@@ -256,10 +260,32 @@ void autopilotBeforeTick(GJBaseGameLayer* base, float dt, bool half, bool last) 
     controller.appliedThisUpdate = true;
     controller.injectedBoundary = true;
     controller.phase = Phase::Running;
-    if (controller.traces++ < 3) {
-        log::info("Native boundary tick={} dt={} half={} last={} mask={} x={} y={}",
-            controller.cursor.tick(), dt, half, last,
-            static_cast<int>(*mask), layer->m_player1->getPositionX(), layer->m_player1->getPositionY());
+    // Compare the real position with the study's trajectory: index t holds
+    // the expected position after t route ticks, i.e. exactly now.
+    if (auto player = layer->m_player1) {
+        auto tick = controller.cursor.tick();
+        float actualX = player->getPositionX();
+        float actualY = player->getPositionY();
+        if (tick < controller.prepared.pathX.size()) {
+            float expectedX = controller.prepared.pathX[tick];
+            float expectedY = controller.prepared.pathY[tick];
+            float dx = actualX - expectedX;
+            float dy = actualY - expectedY;
+            if (!controller.divergenceLogged &&
+                (std::fabs(dx) > .5f || std::fabs(dy) > .5f)) {
+                controller.divergenceLogged = true;
+                log::warn("Route divergence at tick {}: expected ({:.1f}, {:.1f}), actual ({:.1f}, {:.1f}), dx {:.1f} dy {:.1f}.",
+                    tick, expectedX, expectedY, actualX, actualY, dx, dy);
+            }
+        }
+        if (controller.traces++ < 3) {
+            log::info("Native boundary tick={} dt={} half={} last={} mask={} expected=({}{:.1f}, {:.1f}) actual=({:.1f}, {:.1f})",
+                tick, dt, half, last, static_cast<int>(*mask),
+                tick < controller.prepared.pathX.size() ? "" : "no path ",
+                tick < controller.prepared.pathX.size() ? controller.prepared.pathX[tick] : 0.f,
+                tick < controller.prepared.pathY.size() ? controller.prepared.pathY[tick] : 0.f,
+                actualX, actualY);
+        }
     }
 }
 
@@ -270,9 +296,19 @@ void autopilotAfterTick(GJBaseGameLayer* layer, float dt, bool half, bool last) 
 }
 
 void autopilotDied(PlayLayer* layer) {
-    if (autopilotOwns(layer) && s_controller->phase == Phase::Running) {
-        stop("genuine native death; cached route invalidated", true);
+    if (!autopilotOwns(layer) || s_controller->phase != Phase::Running) return;
+    auto& controller = *s_controller;
+    auto tick = controller.cursor.tick();
+    if (controller.layer->m_player1) {
+        float actualX = controller.layer->m_player1->getPositionX();
+        float actualY = controller.layer->m_player1->getPositionY();
+        std::string expected = tick < controller.prepared.pathX.size()
+            ? fmt::format("expected ({:.1f}, {:.1f})", controller.prepared.pathX[tick], controller.prepared.pathY[tick])
+            : "no expected path";
+        log::warn("Autopilot died at route tick {}: actual ({:.1f}, {:.1f}), {}.",
+            tick, actualX, actualY, expected);
     }
+    stop("genuine native death; cached route invalidated", true);
 }
 
 void autopilotCompleted(PlayLayer* layer) {

@@ -378,11 +378,30 @@ void SolverPopup::pumpCachedRoute() {
 }
 
 void SolverPopup::acceptRoute(SavedRoute route, bool fromCache) {
+    // The autopilot compares the real player position against the study's
+    // trajectory tick by tick. Cache validation already produced the path;
+    // a fresh search replays the route once more here — an independent
+    // re-verification that also records it.
+    if (!fromCache) {
+        setPhase(Phase::ValidatingSearch, "Validating", "Recording the route trajectory.");
+        if (!m_cursor.reset(*m_session, route)) {
+            finish(Phase::Error, "Could not replay the verified route.");
+            return;
+        }
+        ValidationCursor::Status status = ValidationCursor::Status::Running;
+        while ((status = m_cursor.step(*m_session, route.actions)) == ValidationCursor::Status::Running) {}
+        if (status != ValidationCursor::Status::Complete) {
+            finish(Phase::Error, "The verified route did not replay cleanly.");
+            return;
+        }
+    }
     if (!pilot::readyRoute(m_level, route, m_session->layer())) {
         finish(Phase::Error, "The level page changed. Study the current level again.");
         return;
     }
     m_stats.bestProgress = 100.f;
+    route.pathX = m_cursor.pathX();
+    route.pathY = m_cursor.pathY();
     m_verified.emplace(std::move(route));
     char const* detail = "Normal route verified. Use the level's Play button.";
     if (!fromCache && m_cacheRoutes && !saveRoute(m_level, *m_verified)) {

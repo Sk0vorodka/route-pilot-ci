@@ -1,7 +1,7 @@
 {
     "geode": "6.0.0-beta.1",
     "gd": { "win": "2.2091" },
-    "version": "v0.5.5",
+    "version": "v0.5.6",
     "id": "artem.route_pilot",
     "name": "Route Pilot",
     "developer": "artem",

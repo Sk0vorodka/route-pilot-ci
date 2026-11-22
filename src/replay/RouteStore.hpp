@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace pilot {
 
@@ -16,6 +17,10 @@ struct SavedRoute {
     std::uint64_t seed = 0;
     std::uint64_t ticks = 0;
     std::string fingerprint;
+    // Expected player position per route tick from the verification run.
+    // Memory-only: filled by the study/verification, not serialized.
+    std::vector<float> pathX;
+    std::vector<float> pathY;
 };
 
 std::string levelFingerprint(GJGameLevel* level);
