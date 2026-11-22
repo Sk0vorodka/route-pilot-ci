@@ -15,13 +15,13 @@ jobs:
       - checkout
       - restore_cache:
           keys:
-            - route-pilot-sdk6b1-bindings78d5bb4-llvm21-v1
+            - route-pilot-sdk6b1-bindings78d5bb4-llvm21-v2
       - run:
           name: Prepare pinned Geode 6 beta SDK and Windows tools
           command: ./scripts/ci-build.ps1 -PrepareOnly
           no_output_timeout: 30m
       - save_cache:
-          key: route-pilot-sdk6b1-bindings78d5bb4-llvm21-v1
+          key: route-pilot-sdk6b1-bindings78d5bb4-llvm21-v2
           paths:
             - C:/route-pilot-tools
       - unless:
