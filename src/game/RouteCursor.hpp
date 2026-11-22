@@ -8,11 +8,17 @@
 
 namespace pilot {
 
-// GD 2.2091 processCommands receives normalized physics delta, not seconds.
-// A full step advances native currentStep by 2; CBF half steps advance it by 1.
+// processCommands receives seconds; the 60x motion delta is internal to update.
 // isLastTick only denotes the final substep of the display update.
+inline constexpr float NativeTickSeconds = 1.f / 240.f;
+
 inline bool isLogicalPhysicsTick(float dt, bool half, bool /*last*/) {
     return std::isfinite(dt) && dt > 0.f && !half;
+}
+
+inline bool isCompatiblePhysicsTick(float dt, bool half, bool last) {
+    return isLogicalPhysicsTick(dt, half, last) &&
+        std::abs(dt - NativeTickSeconds) <= NativeTickSeconds * .0001f;
 }
 
 class RouteCursor final {

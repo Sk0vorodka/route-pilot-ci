@@ -14,6 +14,7 @@ void prepareNativePlay(LevelInfoLayer* page);
 void registerAutopilotPage(LevelInfoLayer* page);
 void clearAutopilotPage(LevelInfoLayer* expected);
 void disarmAutopilot(char const* reason);
+void shutdownAutopilot();
 
 // Uses the native replay-seed branch during reset only. No native replay
 // commands are supplied; useReplay is restored before gameplay resumes.

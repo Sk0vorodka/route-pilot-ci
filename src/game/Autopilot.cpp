@@ -26,11 +26,12 @@ namespace {
         bool injectedBoundary = false;
         bool resetSeen = false;
     };
-    Ref<LevelInfoLayer> s_page;
+    // Explicitly cleared by the pre-purge hook, never from DLL teardown.
+    auto& s_page = *new Ref<LevelInfoLayer>;
     std::uint64_t s_generation = 0;
-    std::optional<Prepared> s_ready;
-    std::optional<Prepared> s_armed;
-    std::unique_ptr<Controller> s_controller;
+    auto& s_ready = *new std::optional<Prepared>;
+    auto& s_armed = *new std::optional<Prepared>;
+    auto& s_controller = *new std::unique_ptr<Controller>;
     bool s_injecting = false;
 
     bool compatible(PlayLayer* layer) {
@@ -121,6 +122,11 @@ void disarmAutopilot(char const* reason) {
     stop(reason, false);
 }
 
+void shutdownAutopilot() {
+    disarmAutopilot("game shutdown before director purge");
+    s_page = nullptr;
+}
+
 bool withNativeResetSeed(PlayLayer* layer, std::uint64_t seed,
                          std::function<void()> const& reset) {
     if (!layer) return false;
@@ -206,9 +212,7 @@ void autopilotBeforeTick(GJBaseGameLayer* base, float dt, bool half, bool last) 
     if (layer->m_isPaused || !layer->m_started || layer->m_playerDied ||
         !layer->m_player1 || layer->m_player1->m_isDead) return;
     if (layer->m_levelEndAnimationStarted) { autopilotCompleted(layer); return; }
-    // Verified native dt=0.25 at a 240-Hz full step. Reject incompatible
-    // subdivision/time scaling instead of inventing a frame accumulator.
-    if (!isLogicalPhysicsTick(dt, half, last) || std::abs(dt - .25f) > .00001f) {
+    if (!isCompatiblePhysicsTick(dt, half, last)) {
         stop("native physics boundary is not the validated 240-Hz full step", true);
         return;
     }

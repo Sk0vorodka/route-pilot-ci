@@ -19,7 +19,8 @@ using namespace geode::prelude;
 namespace pilot {
 namespace {
     thread_local GameSession* currentSession = nullptr;
-    std::unordered_map<GJBaseGameLayer*, GameSession*> sessions;
+    bool shuttingDown = false;
+    auto& sessions = *new std::unordered_map<GJBaseGameLayer*, GameSession*>;
 
     // The hidden level flags the view as in gameplay and hides the cursor
     // along paths that are inlined and cannot be hooked. 2.2 obeys the GLFW
@@ -128,14 +129,18 @@ namespace {
 
 class GameSession::Context {
     GameSession* m_previous;
+    Ref<GameManager> m_manager;
+    Ref<CCDirector> m_director;
     Ref<PlayLayer> m_previousPlay;
     Ref<GJBaseGameLayer> m_previousGame;
     Ref<CCScheduler> m_previousScheduler;
     Ref<CCActionManager> m_previousActions;
 public:
     explicit Context(GameSession& session) {
-        auto manager = GameManager::get();
-        auto director = CCDirector::get();
+        m_manager = GameManager::get();
+        m_director = CCDirector::get();
+        auto manager = m_manager.data();
+        auto director = m_director.data();
         m_previous = currentSession;
         m_previousPlay = manager->m_playLayer;
         m_previousGame = manager->m_gameLayer;
@@ -150,8 +155,8 @@ public:
         director->m_pActionManager = session.m_actions;
     }
     ~Context() {
-        auto manager = GameManager::get();
-        auto director = CCDirector::get();
+        auto manager = m_manager.data();
+        auto director = m_director.data();
         director->m_pScheduler = m_previousScheduler;
         director->m_pActionManager = m_previousActions;
         manager->m_playLayer = m_previousPlay;
@@ -195,6 +200,9 @@ void GameSession::close() {
         m_host = nullptr;
         m_entered = false;
     }
+    m_scheduler = nullptr;
+    m_actions = nullptr;
+    m_level = nullptr;
     if (foregroundPlaying) {
         setGameplayActive(savedViewActive);
     } else {
@@ -295,7 +303,7 @@ void GameSession::disableInput() {
 }
 
 void GameSession::pumpLoading() {
-    if (!m_layer || m_ready || m_closed) return;
+    if (!m_layer || m_closed || ready()) return;
     Context context(*this);
     LocalPool pool;
     // startGame re-schedules the layer's update, so unschedule it before the
@@ -306,7 +314,10 @@ void GameSession::pumpLoading() {
     disableInput();
 }
 
-bool GameSession::ready() const { return !m_closed && m_ready && m_layer && m_layer->m_player1; }
+bool GameSession::ready() const {
+    return !shuttingDown && !m_closed && m_ready && m_layer &&
+        m_layer->m_player1 && m_layer->m_started;
+}
 
 void GameSession::clearTerminal() {
     // Only the search's own terminal flags. The game's death and start state
@@ -429,13 +440,13 @@ Observation GameSession::step(std::uint8_t mask) {
         bool& stepping;
         ~StepGuard() { stepping = false; }
     } guard{m_stepping};
-    const auto nativeBefore = m_layer->m_currentStep;
+    const auto nativeBefore = m_layer->m_gameState.m_currentProgress;
     const auto extraBefore = m_layer->m_extraDelta;
     const auto resumeBefore = m_layer->m_resumeTimer;
     // Native startup/resume updates can advance no physics. They must not
     // consume an action; only the observed command boundary counts a tick.
     for (unsigned pump = 0; pump < 8 && !m_stepCalls &&
-         m_layer->m_currentStep == nativeBefore && !m_dead && !m_complete; ++pump) {
+         m_layer->m_gameState.m_currentProgress == nativeBefore && !m_dead && !m_complete; ++pump) {
         m_layer->unscheduleUpdate();
         m_scheduler->update(TickSeconds);
         m_layer->unscheduleUpdate();
@@ -443,7 +454,7 @@ Observation GameSession::step(std::uint8_t mask) {
     }
     if (m_stepBoundaries != 1) {
         log::warn("Simulation tick mismatch: mask {}, calls {}, full boundaries {}, native step {} -> {}, extra {} -> {}, resume {} -> {}, started {}, playerDied {}.",
-            static_cast<int>(mask), m_stepCalls, m_stepBoundaries, nativeBefore, m_layer->m_currentStep,
+            static_cast<int>(mask), m_stepCalls, m_stepBoundaries, nativeBefore, m_layer->m_gameState.m_currentProgress,
             extraBefore, m_layer->m_extraDelta, resumeBefore, m_layer->m_resumeTimer,
             m_layer->m_started, m_layer->m_playerDied);
         m_error = "The simulation did not advance exactly one physics tick.";
@@ -457,14 +468,9 @@ void GameSession::beforePhysicsTick(float dt, bool half, bool last) {
     ++m_stepCalls;
     if (m_tickLogs++ < 6) {
         log::info("Simulation boundary: tick {}, dt {}, half {}, last {}, native step {}, started {}, resume {}.",
-            m_tick, dt, half, last, m_layer->m_currentStep, m_layer->m_started, m_layer->m_resumeTimer);
+            m_tick, dt, half, last, m_layer->m_gameState.m_currentProgress, m_layer->m_started, m_layer->m_resumeTimer);
     }
-    if (!isLogicalPhysicsTick(dt, half, last)) {
-        m_error = "The simulation encountered an incompatible physics boundary.";
-        m_dead = true;
-        return;
-    }
-    if (std::abs(dt - .25f) > .00001f) {
+    if (!isCompatiblePhysicsTick(dt, half, last)) {
         m_error = "This level changes the validated 240-Hz physics step.";
         m_dead = true;
         return;
@@ -531,12 +537,15 @@ void GameSession::setPresentation(bool visible) {
 // hidden PlayLayer inside a button click is what causes the freeze, so the
 // LevelInfoLayer hooks own the whole lifecycle instead.
 namespace {
-    std::shared_ptr<GameSession> s_session;
-    std::string s_sessionFingerprint;
-    Ref<CCNode> s_pageHost;
+    // Native resources are explicitly released before director purge.
+    // Do not invoke engine code from the DLL's process-detach destructors.
+    auto& s_session = *new std::shared_ptr<GameSession>;
+    auto& s_sessionFingerprint = *new std::string;
+    auto& s_pageHost = *new Ref<CCNode>;
 }
 
 void pilot::setSessionHost(CCNode* host) {
+    if (shuttingDown) return;
     if (s_pageHost.data() == host) return;
     releaseSession();
     s_pageHost = host;
@@ -552,7 +561,7 @@ bool pilot::isSessionHost(CCNode* host) { return s_pageHost.data() == host; }
 CCNode* pilot::sessionHost() { return s_pageHost.data(); }
 
 std::shared_ptr<GameSession> pilot::acquireSession(GJGameLevel* level) {
-    if (!level) return nullptr;
+    if (shuttingDown || !level) return nullptr;
     if (s_session && s_sessionFingerprint == levelFingerprint(level) &&
         s_session->level() && s_session->layer()) {
         return s_session;
@@ -579,7 +588,15 @@ void pilot::releaseSession() {
     if (old) old->close();
 }
 
+void pilot::shutdownSessions() {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    releaseSession();
+    s_pageHost = nullptr;
+}
+
 void pilot::restoreMenuAudio() {
+    if (shuttingDown) return;
     // When a real level is taking over (its PlayLayer::init flipped
     // gameplayActive back on before this cached session was released), the
     // level owns audio and the view: starting menu music here would play it

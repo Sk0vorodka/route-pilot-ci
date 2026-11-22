@@ -8,9 +8,32 @@
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
 #include <Geode/binding/FLAlertLayer.hpp>
 #include <Geode/modify/LevelInfoLayer.hpp>
+#include <Geode/modify/CCDirector.hpp>
 #include <Geode/ui/BasedButtonSprite.hpp>
 
 using namespace geode::prelude;
+
+namespace {
+void shutdownPilot() {
+    static bool stopped = false;
+    if (stopped) return;
+    stopped = true;
+    pilot::shutdownSessions();
+    pilot::shutdownAutopilot();
+}
+}
+
+class $modify(RoutePilotDirector, CCDirector) {
+    void end() {
+        shutdownPilot();
+        CCDirector::end();
+    }
+
+    void purgeDirector() {
+        shutdownPilot();
+        CCDirector::purgeDirector();
+    }
+};
 
 class $modify(RoutePilotLevelInfo, LevelInfoLayer) {
     bool init(GJGameLevel* level, bool challenge) {
