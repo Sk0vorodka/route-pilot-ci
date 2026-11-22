@@ -233,15 +233,30 @@ void SolverPopup::startSearch(char const* detail) {
 }
 
 void SolverPopup::pumpSearch() {
-    // Turbo: long bursts of simulation with the Windows message queue pumped
-    // between slices. Cocos frames drop to a few per second while searching
-    // (the UI updates then), which is the price of running the main-thread-
-    // bound simulation at full CPU instead of a thin slice per frame.
-    const auto burstEnd = Clock::now() + 250ms;
+    // Turbo: bursts of simulation with the Windows message queue pumped
+    // between slices, capped so a frame never disappears for long. A single
+    // heavy indivisible game call (checkpoint capture, restore) can still
+    // overrun a slice — the frame returns right after it and the overrun is
+    // logged once for diagnostics.
+    const auto burstEnd = Clock::now() + 150ms;
+    bool longStepWarned = false;
     while (m_search && searchActive(m_search->status()) &&
            Clock::now() < burstEnd && Clock::now() < m_deadline) {
         auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(m_deadline - Clock::now());
+        auto const pumpStart = Clock::now();
         m_search->pump(std::min(m_workSlice, remaining));
+        auto const pumpTime = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - pumpStart);
+        if (pumpTime > 300ms && !longStepWarned) {
+            longStepWarned = true;
+            log::warn("Route Pilot: a single simulation step took {} ms (heavy capture/restore) — expect frame drops.",
+                pumpTime.count());
+        }
+        if (pumpTime > 150ms) {
+            // A heavy indivisible call: return to the frame now so it keeps
+            // ticking between the expensive steps.
+            pumpWindowMessages();
+            break;
+        }
         pumpWindowMessages();
     }
     if (!m_search) return; // cancelled from inside the burst (Cancel button)
