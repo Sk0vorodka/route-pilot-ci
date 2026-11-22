@@ -395,13 +395,15 @@ void SolverPopup::acceptRoute(SavedRoute route, bool fromCache) {
             return;
         }
     }
+    // The path must be attached before readyRoute copies the route into the
+    // autopilot's prepared state — the order here mattered once already.
+    route.pathX = m_cursor.pathX();
+    route.pathY = m_cursor.pathY();
     if (!pilot::readyRoute(m_level, route, m_session->layer())) {
         finish(Phase::Error, "The level page changed. Study the current level again.");
         return;
     }
     m_stats.bestProgress = 100.f;
-    route.pathX = m_cursor.pathX();
-    route.pathY = m_cursor.pathY();
     m_verified.emplace(std::move(route));
     char const* detail = "Normal route verified. Use the level's Play button.";
     if (!fromCache && m_cacheRoutes && !saveRoute(m_level, *m_verified)) {
