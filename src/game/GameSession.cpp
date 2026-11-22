@@ -405,6 +405,7 @@ Observation GameSession::observe() const {
     mix(key, result.mode | (p->m_isUpsideDown << 4) | (m_held << 8));
     mix(key, layer->m_gameState.m_currentProgress);
     result.stateKey = key;
+    result.heldMask = m_held;
     return result;
 }
 

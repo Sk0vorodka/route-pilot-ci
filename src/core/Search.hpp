@@ -15,6 +15,7 @@ struct Observation {
     double x = 0, y = 0, vx = 0, vy = 0;
     std::uint64_t stateKey = 0; // Optional deterministic ordering hint, never state identity.
     std::uint8_t mode = 0;
+    std::uint8_t heldMask = 0; // Live hold mask, for search-state diversity.
     bool grounded = false;
     bool dual = false;
     double x2 = 0, y2 = 0, vx2 = 0, vy2 = 0;

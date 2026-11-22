@@ -74,6 +74,7 @@ struct Node {
     float progress = 0;
     std::uint64_t key = 0;
     std::size_t bucket = 0;
+    std::uint8_t phase = 0; // Grounded / held / mode signature, for diversity.
     std::shared_ptr<Trace> trace;
     std::shared_ptr<Snapshot> snapshot;
     std::size_t snapshotBytes = 0;
@@ -294,7 +295,11 @@ private:
             static_cast<std::size_t>((static_cast<double>(value) / 100.0) *
                                      static_cast<double>(bucketSizes.size()));
         bucket = std::min(bucket, bucketSizes.size() - 1);
-        return Node{ticks, value, last_.stateKey, bucket, {}, {}, 0};
+        auto const phase = static_cast<std::uint8_t>(
+            (last_.grounded ? 1u : 0u) |
+            ((last_.heldMask & 1u) << 1) |
+            static_cast<unsigned>(last_.mode) << 2);
+        return Node{ticks, value, last_.stateKey, bucket, phase, {}, {}, 0};
     }
 
     void selectParent() {
@@ -412,6 +417,34 @@ private:
         return victim;
     }
 
+    // Finds the worst state of the most over-represented phase within a
+    // band (excluding the incoming node's own phase). Diversity rescue:
+    // ranking purely by progress and ticks systematically discards jump
+    // attempts in favor of ground states that reach the same x faster —
+    // and when the obstacle kills all ground states, the search stalls
+    // forever (the reported 1-spike / 1.6% plateaus).
+    Frontier::iterator rescueVictim(std::uint8_t phase, std::size_t bucket) {
+        auto& frontier = working_->frontier;
+        std::array<std::size_t, 32> counts{};
+        for (auto it = frontier.begin(); it != frontier.end(); ++it)
+            if (it->bucket == bucket) ++counts[it->phase & 31];
+        auto const own = phase & 31;
+        std::size_t bestCount = 0;
+        std::uint8_t bestPhase = 0;
+        for (std::size_t p = 0; p < 32; ++p) {
+            if (p == own || counts[p] <= bestCount) continue;
+            bestCount = counts[p];
+            bestPhase = static_cast<std::uint8_t>(p);
+        }
+        if (bestCount == 0) return frontier.end();
+        Frontier::iterator victim = frontier.end();
+        for (auto it = frontier.begin(); it != frontier.end(); ++it) {
+            if (it->bucket != bucket || (it->phase & 31) != bestPhase) continue;
+            if (victim == frontier.end() || !better(*it, *victim)) victim = it;
+        }
+        return victim;
+    }
+
     void retain(Node node) {
         auto& bucketSizes = working_->bucketSizes;
         auto& frontier = working_->frontier;
@@ -430,10 +463,16 @@ private:
             : settings_.beamWidth;
         if (bucketSizes[node.bucket] >= bandCap) {
             auto victim = worst(node.bucket, true);
-            if (!better(node, *victim)) {
-                return;
+            if (better(node, *victim)) {
+                erase(victim);
+            } else {
+                // Diversity rescue: a physically distinct state must not be
+                // discarded in favor of same-phase states that all die at
+                // the same obstacle.
+                auto rescue = rescueVictim(node.phase, node.bucket);
+                if (rescue == frontier.end()) return;
+                erase(rescue);
             }
-            erase(victim);
         }
         if (stats_.liveSnapshots == settings_.maxSnapshots) {
             hitLimit_ = true;
