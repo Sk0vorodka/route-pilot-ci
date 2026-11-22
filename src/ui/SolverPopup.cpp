@@ -220,8 +220,13 @@ void SolverPopup::startSearch(char const* detail) {
     auto layer = m_session->layer();
     settings.platformer = layer->m_isPlatformer;
     settings.twoPlayer = m_session->level()->m_twoPlayerMode;
-    settings.maxSnapshots = m_frontierSize;
-    settings.beamWidth = std::max<std::size_t>(2, m_frontierSize / settings.progressBuckets);
+    // Memory-budget guards: the snapshot estimate is conservative, so cap
+    // the band width and the live-snapshot count regardless of the
+    // frontier-size user setting — trigger-heavy levels would otherwise
+    // push real memory far past maxMemoryBytes and freeze the game.
+    settings.maxSnapshots = std::min<std::size_t>(m_frontierSize, 512);
+    settings.beamWidth = std::clamp<std::size_t>(
+        m_frontierSize / settings.progressBuckets, std::size_t{2}, std::size_t{48});
     settings.maxWallTime = std::chrono::duration_cast<std::chrono::milliseconds>(m_timeLimit);
     settings.maxSimTicks = 5'000'000;
     settings.maxRunTicks = 432'000;

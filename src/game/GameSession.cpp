@@ -150,12 +150,21 @@ public:
     std::size_t retainedBytes() const noexcept override {
         if (!checkpoint) return sizeof(*this);
         auto cp = checkpoint.data();
-        return sizeof(*this) + sizeof(CheckpointObject) + 2 * sizeof(PlayerCheckpoint)
+        // The GJGameState copy carries ~30 heap containers (tween actions,
+        // per-object position history, event/effect instance vectors,
+        // persistent maps, gradient/FSM state) that are not enumerated by
+        // name here. Apply a conservative 4x multiplier plus a fixed
+        // overhead so the memory budget cannot be fooled by trigger-heavy
+        // levels — an undercount was the likely mechanism of the reported
+        // "stopped responding" freeze.
+        auto const counted =
+            sizeof(CheckpointObject) + 2 * sizeof(PlayerCheckpoint)
             + cp->m_vectorSavedObjectStateRef.capacity() * sizeof(SavedObjectStateRef)
             + cp->m_vectorActiveSaveObjectState.capacity() * sizeof(SavedActiveObjectState)
             + cp->m_vectorSpecialSaveObjectState.capacity() * sizeof(SavedSpecialObjectState)
             + cp->m_gameState.m_gameObjectPhysics.size() * (sizeof(GameObjectPhysics) + 64)
             + cp->m_gameState.m_activatedObjectIDs.size() * 64;
+        return sizeof(*this) + counted * 4 + 64 * 1024;
     }
 };
 
