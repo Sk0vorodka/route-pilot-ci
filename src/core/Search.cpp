@@ -271,10 +271,10 @@ private:
                 if (last_.complete) {
                     verified_ = true;
                 } else {
-                    finish(SearchStatus::ValidationFailed);
+                    discardCandidate();
                 }
             } else if (!last_.alive || last_.complete) {
-                finish(SearchStatus::ValidationFailed);
+                discardCandidate();
             } else {
                 phase_ = Phase::ReplayStep;
             }
@@ -514,7 +514,13 @@ private:
     }
 
     void beginReplay(std::shared_ptr<Trace> trace, std::uint8_t mask, std::uint32_t ticks) {
-        clearWorking();
+        // Keep the frontier alive: a candidate that fails its fresh-replay
+        // validation is discarded, but other candidates (different timings,
+        // different routes) may still validate — aborting the whole search
+        // here produced the reported "100% found but Error" dead end.
+        // Only the completed candidate's own parent is dropped.
+        dropSnapshot(parent_);
+        parent_ = {};
         // Count the merged runs first, then allocate the result once. The path
         // remains in reverse parent order until the candidate is complete.
         std::size_t runs = ticks != 0 ? 1 : 0;
@@ -554,6 +560,20 @@ private:
         phase_ = Phase::ReplayReset;
     }
 
+    void discardCandidate() {
+        // Fresh-replay mismatch: the candidate's route only worked through
+        // checkpoint-restore side effects. Drop it and keep searching —
+        // another candidate may validate from a clean start.
+        Route{}.swap(route_);
+        memory_.remove(routeBytes_);
+        routeBytes_ = 0;
+        replayIndex_ = 0;
+        replayTicks_ = 0;
+        verified_ = false;
+        status_ = SearchStatus::Running;
+        phase_ = Phase::Select;
+    }
+
     void replayStep() {
         if (!canStep()) {
             return;
@@ -568,7 +588,7 @@ private:
         if (last_.complete && atEnd) {
             verified_ = true;
         } else if (last_.complete || !last_.alive || atEnd) {
-            finish(SearchStatus::ValidationFailed);
+            discardCandidate();
         }
     }
 

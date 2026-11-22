@@ -269,6 +269,12 @@ void SolverPopup::pumpSearch() {
     m_stats = m_search->stats();
     switch (status) {
         case SearchStatus::Running:
+            // A candidate was rejected during validation and the search
+            // returned to exploring: restore the searching labels instead of
+            // leaving the popup stuck on "Validating".
+            if (m_phase == Phase::ValidatingSearch) {
+                setPhase(Phase::Searching, "Searching", "The candidate was rejected. Trying other routes.");
+            }
             break;
         case SearchStatus::Validating:
             if (m_phase != Phase::ValidatingSearch) {

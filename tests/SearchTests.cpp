@@ -76,8 +76,12 @@ struct Toy final : Simulator {
         masks[mask] = true;
         transition(world, mask);
         world.held = mask;
-        if (resets >= 2 && world.observation.complete) {
-            if (mismatch) {
+        if (world.observation.complete) {
+            ++completions;
+            if (mismatch && completions == 2) {
+                // The second completing step ever is the first candidate's
+                // fresh-replay finish: it fails, while every later candidate
+                // validates — tests cover both rejection and recovery.
                 world.observation.complete = false;
             }
         }
@@ -92,6 +96,7 @@ struct Toy final : Simulator {
     std::size_t snapshotBytes = sizeof(Saved);
     std::size_t live = 0, peak = 0;
     std::size_t captures = 0, restores = 0, resets = 0, ticks = 0;
+    std::size_t completions = 0;
     std::uint32_t maxRouteTicks = 0;
     bool available = true;
     bool mismatch = false;
@@ -374,17 +379,23 @@ void cancellationAndBudgets() {
 }
 
 void validationAndFailures() {
+    // Every completing candidate fails its fresh replay: the frontier drains
+    // and the search reports exhaustion instead of a fatal validation error.
     auto sim = exact({1, 0});
     sim.mismatch = true;
     Search search(sim);
     bool sawValidation = false;
+    bool sawRecovery = false;
     for (int i = 0; active(search.status()) && i != 100; ++i) {
         search.pump(1u);
         sawValidation |= search.status() == SearchStatus::Validating;
+        sawRecovery |= sawValidation && search.status() == SearchStatus::Running;
         CHECK(search.solution().empty());
     }
-    CHECK(sawValidation && search.status() == SearchStatus::ValidationFailed);
+    CHECK(sawValidation && sawRecovery);
+    CHECK(search.status() == SearchStatus::Exhausted);
     CHECK(sim.resets == 2 && sim.world.tick == 2 && sim.live == 0);
+    CHECK(search.stats().memoryBytes == 0);
 
     auto captureFailure = exact({1, 0});
     Search failedCapture(captureFailure);
@@ -408,6 +419,34 @@ void validationAndFailures() {
     CHECK(emptyRoute.stats().bestProgress == 0.0f);
 }
 
+void rejectedCandidateKeepsSearching() {
+    // The first candidate reaching 100% fails its fresh replay; the search
+    // must drop it and continue until a later candidate validates.
+    Toy twoRoutes{[](World& world, std::uint8_t) {
+        auto& obs = world.observation;
+        obs.alive = true;
+        obs.progress = 50.0f * static_cast<float>(world.tick);
+        obs.complete = world.tick == 2;
+    }};
+    twoRoutes.mismatch = true;
+    Search search(twoRoutes);
+    bool sawValidation = false;
+    bool sawRecovery = false;
+    for (int i = 0; active(search.status()) && i != 100; ++i) {
+        search.pump(1u);
+        sawValidation |= search.status() == SearchStatus::Validating;
+        sawRecovery |= sawValidation && search.status() == SearchStatus::Running;
+        if (search.status() != SearchStatus::Solved) {
+            CHECK(search.solution().empty());
+        }
+    }
+    CHECK(search.status() == SearchStatus::Solved);
+    CHECK(sawValidation && sawRecovery);
+    CHECK(search.solution() == Route{{0, 2}});
+    CHECK(twoRoutes.resets == 3 && twoRoutes.world.tick == 2 && twoRoutes.live == 0);
+    CHECK(search.stats().bestProgress == 100.0f);
+}
+
 } // namespace
 
 int main() {
@@ -420,5 +459,6 @@ int main() {
     snapshotLimitReportsPruning();
     cancellationAndBudgets();
     validationAndFailures();
+    rejectedCandidateKeepsSearching();
     std::cout << "All Route Pilot search tests passed\n";
 }
