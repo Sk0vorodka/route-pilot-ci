@@ -23,6 +23,26 @@ inline bool isCompatiblePhysicsTick(float dt, bool half, bool /*last*/) {
     return std::fabs(dt - target) <= NativeTickSeconds * .001f;
 }
 
+// One logical route tick per native update, injected at its first substep.
+// last=true closes the current update; the NEXT call opens the next one.
+// Pure state, independent of Geode, so the boundary logic is unit-testable.
+class PhysicsTickGate {
+public:
+    void reset() { open_ = true; injected_ = false; }
+
+    // True exactly once per native update, at the substep that gets input.
+    bool shouldInject() {
+        if (!open_) { open_ = true; injected_ = false; }
+        return !injected_;
+    }
+    void markInjected() { injected_ = true; }
+    void endCall(bool last) { if (last) open_ = false; }
+
+private:
+    bool open_ = true;
+    bool injected_ = false;
+};
+
 class RouteCursor final {
 public:
     static constexpr std::uint64_t MaxTicks = 240ull * 60 * 30;

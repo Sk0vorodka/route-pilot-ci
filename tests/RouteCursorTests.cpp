@@ -40,6 +40,32 @@ int main() {
         check(isLogicalPhysicsTick(NativeTickSeconds, false, false), "nonfinal native substep counts");
         check(isLogicalPhysicsTick(NativeTickSeconds, false, true), "final native substep counts");
         check(!isLogicalPhysicsTick(NativeTickSeconds / 2.f, true, false), "CBF half step does not count");
+
+        // Native update boundaries: one injection per update, even with
+        // multiple substeps — the closing substep is not a new update.
+        PhysicsTickGate gate;
+        check(gate.shouldInject(), "first substep injects");
+        gate.markInjected();
+        gate.endCall(true);
+        check(gate.shouldInject(), "next single-substep update injects");
+        gate.markInjected();
+        gate.endCall(true);
+        // Two-substep update: first injects, second must NOT be a new update.
+        check(gate.shouldInject(), "multi-substep update injects at its first substep");
+        gate.markInjected();
+        gate.endCall(false);
+        check(!gate.shouldInject(), "second substep of the same update is not a new tick");
+        gate.endCall(true);
+        check(gate.shouldInject(), "update after the closing substep injects");
+        gate.markInjected();
+        gate.endCall(true);
+        // The exact regression: last=false then last=true must not double-fire.
+        gate.reset();
+        check(gate.shouldInject(), "regression: first substep");
+        gate.markInjected();
+        gate.endCall(false);
+        check(!gate.shouldInject(), "regression: closing substep does not inject again");
+        gate.endCall(true);
         check(!isLogicalPhysicsTick(0, false, true), "zero delta does not count");
         check(!isLogicalPhysicsTick(-1, false, false), "negative delta does not count");
         check(!isLogicalPhysicsTick(std::numeric_limits<float>::quiet_NaN(), false, false), "nonfinite delta rejected");

@@ -27,8 +27,7 @@ namespace {
         Phase phase = Phase::Claimed;
         std::uint8_t held = 0;
         unsigned traces = 0;
-        bool updateOpen = true; // A call with last=true closes the native update.
-        bool appliedThisUpdate = false;
+        PhysicsTickGate gate; // One logical tick per native update.
         bool injectedBoundary = false;
         bool resetSeen = false;
         bool divergenceLogged = false;
@@ -215,8 +214,7 @@ void autopilotReset(PlayLayer* layer, std::function<void()> const& reset) {
     }
     auto& controller = *s_controller;
     controller.phase = Phase::Resetting;
-    controller.updateOpen = true;
-    controller.appliedThisUpdate = false;
+    controller.gate.reset();
     controller.injectedBoundary = false;
     applyMask(controller, 0, true);
     layer->m_queuedButtons.clear();
@@ -235,12 +233,15 @@ void autopilotBeforeTick(GJBaseGameLayer* base, float dt, bool half, bool last) 
     if (!autopilotOwns(base)) return;
     auto& controller = *s_controller;
     auto layer = controller.layer;
-    // last=true closes the native update; the next call opens a new one.
-    if (last) controller.updateOpen = false;
-    if (!controller.updateOpen) {
-        controller.updateOpen = true;
-        controller.appliedThisUpdate = false;
-    }
+    // last=true marks the FINAL substep of the current update — the next call
+    // opens a new update. Reopening on the closing substep itself injected a
+    // second route tick into the same update whenever a frame had multiple
+    // substeps, which made real play run faster than the study simulation.
+    struct EndGuard {
+        PhysicsTickGate& gate;
+        bool last;
+        ~EndGuard() { gate.endCall(last); }
+    } end{controller.gate, last};
     if (controller.phase == Phase::Claimed || controller.phase == Phase::Resetting) return;
     if (!compatible(layer, controller.prepared)) { stop("native input/physics mode changed", false); return; }
     if (layer->m_isPaused || !layer->m_started || layer->m_playerDied ||
@@ -252,12 +253,12 @@ void autopilotBeforeTick(GJBaseGameLayer* base, float dt, bool half, bool last) 
     }
     // One input per logical tick, applied at its first substep — the same
     // point where the study simulation applies it.
-    if (controller.appliedThisUpdate) return;
+    if (!controller.gate.shouldInject()) return;
     auto mask = controller.cursor.mask();
     if (!mask) { stop("route exhausted without genuine native completion", true); return; }
     layer->m_queuedButtons.clear(); // Scope strictly to this real controller.
     applyMask(controller, *mask);
-    controller.appliedThisUpdate = true;
+    controller.gate.markInjected();
     controller.injectedBoundary = true;
     controller.phase = Phase::Running;
     // Compare the real position with the study's trajectory: index t holds
