@@ -69,6 +69,19 @@ namespace {
         }
     }
 
+    void disableNodeInput(CCNode* node) {
+        if (!node) return;
+        if (auto layer = typeinfo_cast<CCLayer*>(node)) {
+            layer->setTouchEnabled(false);
+            layer->setKeyboardEnabled(false);
+            layer->setKeypadEnabled(false);
+            layer->setMouseEnabled(false);
+        }
+        if (auto children = node->getChildren()) {
+            for (auto child : CCArrayExt<CCNode*>(children)) disableNodeInput(child);
+        }
+    }
+
     GJGameLevel* copyLevel(GJGameLevel* source) {
         auto copy = GJGameLevel::create();
         if (!copy) return nullptr;
@@ -238,6 +251,7 @@ bool GameSession::begin() {
     m_host->onEnter();
     m_entered = true;
     layer->unscheduleUpdate();
+    disableNodeInput(m_host);
     disableInput();
     // Entering a hidden level can pause the menu music (pauseAllMusic is
     // inlined and cannot be hooked), so bring the menu track back right
@@ -288,6 +302,7 @@ void GameSession::pumpLoading() {
     // scheduler ticks: the manual update in step() stays the only one.
     m_layer->unscheduleUpdate();
     m_scheduler->update(TickSeconds);
+    disableNodeInput(m_host);
     disableInput();
 }
 
@@ -303,6 +318,7 @@ void GameSession::clearTerminal() {
 
 bool GameSession::reset() {
     if (!ready()) return false;
+    m_error.clear();
     Context context(*this);
     LocalPool pool;
     // Branches are reconstructed from normal-mode prefixes, not practice
@@ -327,13 +343,14 @@ bool GameSession::reset() {
     m_layer->m_queuedButtons.clear();
     m_layer->m_useReplay = false;
     m_layer->m_recordInputs = false;
-    // The native restart can postpone the start behind a short action delay,
-    // during which the player is still flagged dead. Step the scheduler until
-    // the start fires so the search never observes that pre-start window.
-    for (int pump = 0; pump < 120 && m_layer->m_playerDied; ++pump) {
+    // Loading completion and playerDied alone do not establish startup.
+    for (int pump = 0; pump < 120 &&
+         (!m_layer->m_started || m_layer->m_playerDied); ++pump) {
+        m_layer->unscheduleUpdate();
         m_scheduler->update(TickSeconds);
+        disableNodeInput(m_host);
     }
-    if (m_layer->m_playerDied) {
+    if (!m_layer->m_started || m_layer->m_playerDied) {
         m_error = "The normal-mode simulation did not finish starting.";
         return false;
     }
@@ -342,6 +359,7 @@ bool GameSession::reset() {
     m_held = 0;
     m_tick = 0;
     m_deathLogs = 0;
+    disableNodeInput(m_host);
     disableInput();
     return true;
 }
@@ -405,16 +423,29 @@ Observation GameSession::step(std::uint8_t mask) {
     Context context(*this);
     m_pendingMask = mask;
     m_stepBoundaries = 0;
+    m_stepCalls = 0;
     m_stepping = true;
     struct StepGuard {
         bool& stepping;
         ~StepGuard() { stepping = false; }
     } guard{m_stepping};
-    m_layer->unscheduleUpdate();
-    m_scheduler->update(TickSeconds);
-    m_layer->unscheduleUpdate();
-    m_layer->update(TickSeconds);
+    const auto nativeBefore = m_layer->m_currentStep;
+    const auto extraBefore = m_layer->m_extraDelta;
+    const auto resumeBefore = m_layer->m_resumeTimer;
+    // Native startup/resume updates can advance no physics. They must not
+    // consume an action; only the observed command boundary counts a tick.
+    for (unsigned pump = 0; pump < 8 && !m_stepCalls &&
+         m_layer->m_currentStep == nativeBefore && !m_dead && !m_complete; ++pump) {
+        m_layer->unscheduleUpdate();
+        m_scheduler->update(TickSeconds);
+        m_layer->unscheduleUpdate();
+        m_layer->update(TickSeconds);
+    }
     if (m_stepBoundaries != 1) {
+        log::warn("Simulation tick mismatch: mask {}, calls {}, full boundaries {}, native step {} -> {}, extra {} -> {}, resume {} -> {}, started {}, playerDied {}.",
+            static_cast<int>(mask), m_stepCalls, m_stepBoundaries, nativeBefore, m_layer->m_currentStep,
+            extraBefore, m_layer->m_extraDelta, resumeBefore, m_layer->m_resumeTimer,
+            m_layer->m_started, m_layer->m_playerDied);
         m_error = "The simulation did not advance exactly one physics tick.";
         m_dead = true;
     }
@@ -422,7 +453,17 @@ Observation GameSession::step(std::uint8_t mask) {
 }
 
 void GameSession::beforePhysicsTick(float dt, bool half, bool last) {
-    if (!m_stepping || !isLogicalPhysicsTick(dt, half, last)) return;
+    if (!m_stepping) return;
+    ++m_stepCalls;
+    if (m_tickLogs++ < 6) {
+        log::info("Simulation boundary: tick {}, dt {}, half {}, last {}, native step {}, started {}, resume {}.",
+            m_tick, dt, half, last, m_layer->m_currentStep, m_layer->m_started, m_layer->m_resumeTimer);
+    }
+    if (!isLogicalPhysicsTick(dt, half, last)) {
+        m_error = "The simulation encountered an incompatible physics boundary.";
+        m_dead = true;
+        return;
+    }
     if (std::abs(dt - .25f) > .00001f) {
         m_error = "This level changes the validated 240-Hz physics step.";
         m_dead = true;

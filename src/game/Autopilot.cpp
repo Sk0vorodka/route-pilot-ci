@@ -81,7 +81,7 @@ void clearAutopilotPage(LevelInfoLayer* expected) {
 }
 
 bool readyRoute(GJGameLevel* level, SavedRoute const& route) {
-    if (!s_page || !level || s_page->m_level != level || !isSessionHost(s_page) ||
+    if (!s_page || !level || !route.seed || s_page->m_level != level || !isSessionHost(s_page) ||
         level->m_levelString.empty() || route.fingerprint != levelFingerprint(level)) return false;
     RouteCursor validation;
     if (!validation.prepare(route.actions, route.ticks)) return false;
@@ -123,7 +123,11 @@ void disarmAutopilot(char const* reason) {
 
 bool withNativeResetSeed(PlayLayer* layer, std::uint64_t seed,
                          std::function<void()> const& reset) {
-    if (!layer || !seed) return false;
+    if (!layer) return false;
+    if (!seed) {
+        reset();
+        return false;
+    }
     // resetLevel 0x518eec uses replayRandSeed iff useReplay is true, then
     // writes both layer RNG and native global RNG before resetting objects.
     // No checkpoints/practice flags or native replay commands are installed.

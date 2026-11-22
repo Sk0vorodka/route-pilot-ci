@@ -65,6 +65,7 @@ std::optional<SavedRoute> loadRoute(GJGameLevel* level) {
         auto seed = json["seed"].asString();
         if (!seed) return {};
         route.seed = std::stoull(seed.unwrap());
+        if (!route.seed) return {};
         for (auto const& item : actions.unwrap()) {
             auto mask = item["mask"].asInt().unwrapOr(-1);
             auto ticks = item["ticks"].asInt().unwrapOr(0);

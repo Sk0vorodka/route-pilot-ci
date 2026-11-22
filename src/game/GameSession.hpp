@@ -68,6 +68,8 @@ private:
     std::uint8_t m_held = 0;
     std::uint8_t m_pendingMask = 0;
     std::uint32_t m_stepBoundaries = 0;
+    std::uint32_t m_stepCalls = 0;
+    std::uint32_t m_tickLogs = 0;
     bool m_stepping = false;
     std::uint32_t m_deathLogs = 0;
     bool m_savedGameplayActive = false;
