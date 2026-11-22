@@ -179,8 +179,14 @@ GameSession::~GameSession() {
     // The hidden layer's init flagged the view as in gameplay and hid the
     // cursor; its own destructor restores both but can be delayed by
     // autorelease/Ref keepers, so hand the view back deterministically.
-    setGameplayActive(m_savedGameplayActive);
-    cocosShowCursor(true);
+    // BUT: when this cached session is released because the user launched a
+    // real level, that level's own PlayLayer::init has already flipped
+    // gameplayActive back on and hidden the cursor — restoring our saved
+    // menu state here would freeze its cube and resurrect menu music.
+    if (!gameplayActiveFlag()) {
+        setGameplayActive(m_savedGameplayActive);
+        cocosShowCursor(true);
+    }
     if (!m_layer) return;
     Context context(*this);
     releaseInputs();
@@ -558,9 +564,11 @@ void pilot::releaseSession() {
 }
 
 void pilot::restoreMenuAudio() {
-    // Menu music back, and make sure the cursor is visible again: the
-    // hidden layer's teardown can be delayed by autorelease/Ref keepers,
-    // in which case its native cursor restore fires late.
+    // When a real level is taking over (its PlayLayer::init flipped
+    // gameplayActive back on before this cached session was released), the
+    // level owns audio and the view: starting menu music here would play it
+    // over gameplay, and forcing the cursor visible would fight the level.
+    if (gameplayActiveFlag()) return;
     cocosShowCursor(true);
     if (auto manager = GameManager::get()) {
         manager->fadeInMenuMusic();
