@@ -243,7 +243,7 @@ void SolverPopup::pumpSearch() {
     // heavy indivisible game call (checkpoint capture, restore) can still
     // overrun a slice — the frame returns right after it and the overrun is
     // logged once for diagnostics.
-    const auto burstEnd = Clock::now() + 150ms;
+    const auto burstEnd = Clock::now() + 100ms;
     bool longStepWarned = false;
     while (m_search && searchActive(m_search->status()) &&
            Clock::now() < burstEnd && Clock::now() < m_deadline) {

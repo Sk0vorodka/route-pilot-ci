@@ -60,7 +60,10 @@ private:
     geode::Ref<PlayLayer> m_layer;
     geode::Ref<cocos2d::CCScheduler> m_scheduler;
     geode::Ref<cocos2d::CCActionManager> m_actions;
-    cocos2d::CCNode* m_host = nullptr;
+    // Strong reference: a session can outlive its host page (the page is
+    // destroyed while the cached session idles), and begin() must never run
+    // addChild on a dangling host — that was the crash on level switching.
+    geode::Ref<cocos2d::CCNode> m_host;
     std::string m_error;
     std::uint64_t m_seed = 0x7152719u;
     std::uint32_t m_tick = 0;
