@@ -171,13 +171,10 @@ bool claimAutopilot(PlayLayer* layer, GJGameLevel* level) {
     if (!s_page || prepared.generation != s_generation || s_page->m_level != level ||
         prepared.level != level || prepared.route.fingerprint != levelFingerprint(level)) return false;
     stop("replaced by a new native play", false);
-    if (layer->m_clickBetweenSteps != prepared.clickBetweenSteps ||
-        layer->m_clickOnSteps != prepared.clickOnSteps) {
-        log::warn("Native input settings changed since the route was studied (CBF {}, COS {} vs studied CBF {}, COS {}); the level launches without autopilot.",
-            layer->m_clickBetweenSteps, layer->m_clickOnSteps,
-            prepared.clickBetweenSteps, prepared.clickOnSteps);
-        return false;
-    }
+    // Input-step flags are NOT compared here: claim runs before the native
+    // init reads the game variables into this layer, so its flags are still
+    // constructor defaults. compatible() re-checks them at setup time, when
+    // they are initialized.
     auto controller = std::make_unique<Controller>();
     controller->layer = layer;
     controller->prepared = std::move(prepared);
@@ -194,6 +191,11 @@ bool autopilotInjecting() { return s_injecting; }
 void autopilotSetup(PlayLayer* layer) {
     if (!autopilotOwns(layer)) return;
     if (!compatible(layer, s_controller->prepared)) {
+        log::warn("Autopilot dropped: practice {}, test {}, startPos {}, replay {}, CBF {} vs studied {}, COS {} vs studied {}.",
+            layer->m_isPracticeMode, layer->m_isTestMode, layer->m_startPosObject != nullptr,
+            layer->m_useReplay,
+            layer->m_clickBetweenSteps, s_controller->prepared.clickBetweenSteps,
+            layer->m_clickOnSteps, s_controller->prepared.clickOnSteps);
         stop("practice, start position, replay or changed input-step settings are incompatible", false);
         return;
     }
