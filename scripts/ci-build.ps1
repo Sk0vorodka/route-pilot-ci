@@ -89,7 +89,7 @@ $env:PATH = "$tools/llvm-21.1.8/bin;$tools/geode-cli-4.0.2;$tools/cmake-3.31.6-w
 & geode --version
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-& cmake -S $repo -B "$repo/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DGEODE_DISABLE_PRECOMPILED_HEADERS=ON -DBUILD_TESTING=ON
+& cmake -S $repo -B "$repo/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DGEODE_DISABLE_PRECOMPILED_HEADERS=ON -DBUILD_TESTING=ON -DSKIP_BUILDING_CODEGEN=OFF
 Check-Exit 'CMake configure'
 & cmake --build "$repo/build" --config Release --parallel 4
 Check-Exit 'Windows x64 compilation'
