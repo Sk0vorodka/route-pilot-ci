@@ -10,7 +10,9 @@ $ndkZip = "$tools/android-ndk-r28-windows.zip"
 if (!(Test-Path "$tools/android-ndk-r28/build/cmake/android.toolchain.cmake")) {
     if (!(Test-Path $ndkZip)) {
         Write-Host 'Downloading Android NDK r28'
-        Invoke-WebRequest -Uri 'https://dl.google.com/android/repository/android-ndk-r28-windows.zip' -OutFile $ndkZip -UseBasicParsing
+        & curl.exe -fSL --retry 3 --retry-delay 5 --connect-timeout 30 --max-time 900 `
+            'https://dl.google.com/android/repository/android-ndk-r28-windows.zip' -o $ndkZip
+        Check-Exit 'NDK download'
     }
     Expand-Archive $ndkZip "$tools" -Force
 }
