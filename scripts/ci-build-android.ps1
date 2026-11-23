@@ -1,0 +1,41 @@
+$ErrorActionPreference = 'Stop'
+$tools = 'C:/route-pilot-tools'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+
+function Check-Exit([string]$step) {
+    if ($LASTEXITCODE -ne 0) { throw "$step failed with exit code $LASTEXITCODE" }
+}
+
+$ndkZip = "$tools/android-ndk-r28-windows.zip"
+if (!(Test-Path "$tools/android-ndk-r28/build/cmake/android.toolchain.cmake")) {
+    if (!(Test-Path $ndkZip)) {
+        Write-Host 'Downloading Android NDK r28'
+        Invoke-WebRequest -Uri 'https://dl.google.com/android/repository/android-ndk-r28-windows.zip' -OutFile $ndkZip -UseBasicParsing
+    }
+    Expand-Archive $ndkZip "$tools" -Force
+}
+
+$env:PATH = "$tools/llvm-21.1.8/bin;$tools/geode-cli-4.0.2;$tools/cmake-3.31.6-windows-x86_64/bin;$tools/ninja;$env:PATH"
+$env:CPM_SOURCE_CACHE = "$tools/cpm"
+$env:GEODE_SDK = "$tools/geode-sdk-beta1"
+$env:GEODE_BINDINGS_REPO_PATH = "$tools/bindings-78d5bb4"
+
+& cmake -S $repo -B "$repo/build-android" -G Ninja `
+    -DCMAKE_TOOLCHAIN_FILE="$tools/android-ndk-r28/build/cmake/android.toolchain.cmake" `
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-23 `
+    -DCMAKE_BUILD_TYPE=Release -DSKIP_BUILDING_CODEGEN=OFF `
+    -DGEODE_DISABLE_PRECOMPILED_HEADERS=ON -DBUILD_TESTING=ON
+Check-Exit 'Android configure'
+& cmake --build "$repo/build-android" --config Release --parallel 4
+Check-Exit 'Android arm64 compilation'
+
+& geode package new "$repo" --binary "$repo/build-android/artem.route_pilot.so" --output "$repo/build-android/artem.route_pilot.geode"
+Check-Exit 'Android package'
+
+New-Item -ItemType Directory -Force "$repo/artifacts/android" | Out-Null
+Copy-Item "$repo/build-android/artem.route_pilot.geode" "$repo/artifacts/android/" -Force
+& python -I "$repo/scripts/verify-package.py" "$repo/artifacts/android/artem.route_pilot.geode"
+Check-Exit 'Android package verification'
+$hash = (Get-FileHash "$repo/artifacts/android/artem.route_pilot.geode" -Algorithm SHA256).Hash.ToLowerInvariant()
+[IO.File]::WriteAllText("$repo/artifacts/android/SHA256SUMS.txt", "$hash  artem.route_pilot.geode`n")
+Write-Host 'Route Pilot Android package is ready.'

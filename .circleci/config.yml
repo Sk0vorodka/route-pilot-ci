@@ -37,7 +37,37 @@ jobs:
                 path: artifacts
                 destination: route-pilot
 
+  android-geode:
+    machine:
+      image: windows-server-2022-gui:current
+    resource_class: windows.medium
+    shell: powershell.exe -ExecutionPolicy Bypass
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - route-pilot-sdk6b1-bindings78d5bb4-llvm21-v2
+      - run:
+          name: Prepare pinned Geode 6 beta SDK and Windows tools
+          command: ./scripts/ci-build.ps1 -PrepareOnly
+          no_output_timeout: 30m
+      - save_cache:
+          key: route-pilot-sdk6b1-bindings78d5bb4-llvm21-v2
+          paths:
+            - C:/route-pilot-tools
+      - unless:
+          condition: << pipeline.parameters.tools-only >>
+          steps:
+            - run:
+                name: Build Android arm64 mod
+                command: ./scripts/ci-build-android.ps1
+                no_output_timeout: 30m
+            - store_artifacts:
+                path: artifacts/android
+                destination: route-pilot-android
+
 workflows:
   route-pilot-windows:
     jobs:
       - windows-geode
+      - android-geode

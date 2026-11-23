@@ -17,19 +17,22 @@ def check(path):
         assert metadata["id"] == "artem.route_pilot", "Unexpected mod ID"
         assert metadata["geode"] == "6.0.0-beta.1", "Unexpected Geode target"
         assert metadata["gd"]["win"] == "2.2091", "Unexpected GD target"
-        dlls = [name for name in names if name.lower().endswith(".dll")]
-        assert len(dlls) == 1, "Expected exactly one mod DLL"
-        dll = package.read(dlls[0])
-        assert dll[:2] == b"MZ", "Not a PE image"
-        pe = struct.unpack_from("<I", dll, 0x3c)[0]
-        assert dll[pe:pe + 4] == b"PE\0\0", "Invalid PE header"
-        assert struct.unpack_from("<H", dll, pe + 4)[0] == 0x8664, "DLL is not Windows x64"
+        binaries = [name for name in names if name.lower().endswith((".dll", ".so"))]
+        assert len(binaries) == 1, "Expected exactly one mod binary"
+        binary = package.read(binaries[0])
+        if binaries[0].lower().endswith(".dll"):
+            assert binary[:2] == b"MZ", "Not a PE image"
+            pe = struct.unpack_from("<I", binary, 0x3c)[0]
+            assert binary[pe:pe + 4] == b"PE\0\0", "Invalid PE header"
+            assert struct.unpack_from("<H", binary, pe + 4)[0] == 0x8664, "DLL is not Windows x64"
+        else:
+            assert binary[:4] == b"\x7fELF", "Not an ELF image"
         for name in names:
             assert not any(part in name.lower() for part in [".env", "token", "credential", "github_cli", "private/"]), "Unexpected private file"
             data = package.read(name)
             assert b"CCIPAT_" not in data, "Credential marker in archive"
-        print(f"PASS: {metadata['id']} {metadata['version']}, Windows x64, GD 2.2091 / Geode 6 beta.1")
-        print(f"DLL: {dlls[0]}, {len(dll):,} bytes")
+        print(f"PASS: {metadata['id']} {metadata['version']}, Windows x64 / Android arm64, Geode 6 beta.1")
+        print(f"Binary: {binaries[0]}, {len(binary):,} bytes")
     print(f"SHA256: {hashlib.sha256(Path(path).read_bytes()).hexdigest()}")
 
 

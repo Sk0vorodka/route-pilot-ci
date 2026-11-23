@@ -22,6 +22,7 @@ namespace {
     bool shuttingDown = false;
     auto& sessions = *new std::unordered_map<GJBaseGameLayer*, GameSession*>;
 
+#ifdef _WIN32
     // The hidden level flags the view as in gameplay and hides the cursor
     // along paths that are inlined and cannot be hooked. 2.2 obeys the GLFW
     // cursor mode set by CCEGLView::showCursor(bool) (libcocos2d.dll,
@@ -52,6 +53,14 @@ namespace {
             reinterpret_cast<std::uintptr_t>(base) + 0x7BAD0);
         call(view, show);
     }
+#else
+    // Android has no mouse cursor and no libcocos2d.dll RVA: the view/cursor
+    // helpers become no-ops; the rest of the mod uses Geode bindings.
+    void* glViewHandle() { return nullptr; }
+    bool gameplayActiveFlag() { return false; }
+    void setGameplayActive(bool) {}
+    void cocosShowCursor(bool) {}
+#endif
 
     class LocalPool {
     public:
