@@ -273,8 +273,7 @@ void SolverPopup::startSearch(char const* detail) {
     // button (the cube auto-jumps on landing). One full-hold replay costs a
     // single candidate instead of thousands of beam branches. Only classic
     // non-platformer levels: platformer movement is not a hold-jump.
-    auto layer = m_session->layer();
-    if (!layer->m_isPlatformer && !m_session->level()->m_twoPlayerMode) {
+    if (!m_session->layer()->m_isPlatformer && !m_session->level()->m_twoPlayerMode) {
         SavedRoute hold;
         hold.seed = m_seed;
         hold.fingerprint = m_fingerprint;
