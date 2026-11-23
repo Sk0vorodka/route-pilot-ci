@@ -21,6 +21,13 @@ $env:PATH = "$tools/llvm-21.1.8/bin;$tools/geode-cli-4.0.2;$tools/cmake-3.31.6-w
 $env:CPM_SOURCE_CACHE = "$tools/cpm"
 $env:GEODE_SDK = "$tools/geode-sdk-beta1"
 $env:GEODE_BINDINGS_REPO_PATH = "$tools/bindings-78d5bb4"
+# The host codegen build links against the Windows SDK, so the VS dev shell
+# environment (LIB/INCLUDE) is required even though the compiler is clang-cl.
+$vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+& (Join-Path $vs 'Common7/Tools/Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+$env:PATH = "$tools/llvm-21.1.8/bin;$tools/geode-cli-4.0.2;$tools/cmake-3.31.6-windows-x86_64/bin;$tools/ninja;$env:PATH"
+
 # Build Codegen for the HOST with the pinned clang-cl (no MSVC exists here),
 # then present the fresh binary as the cached generator: the age check uses
 # it instead of trying to compile a host generator during the cross-build.
