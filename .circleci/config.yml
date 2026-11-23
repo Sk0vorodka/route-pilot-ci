@@ -41,4 +41,3 @@ workflows:
   route-pilot-windows:
     jobs:
       - windows-geode
-      - android-geode
