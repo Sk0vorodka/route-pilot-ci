@@ -21,15 +21,22 @@ $env:PATH = "$tools/llvm-21.1.8/bin;$tools/geode-cli-4.0.2;$tools/cmake-3.31.6-w
 $env:CPM_SOURCE_CACHE = "$tools/cpm"
 $env:GEODE_SDK = "$tools/geode-sdk-beta1"
 $env:GEODE_BINDINGS_REPO_PATH = "$tools/bindings-78d5bb4"
-# Codegen is built for the HOST (Windows) during the cross-compile; give that
-# native build the clang-cl compiler since there is no MSVC on the executor.
-$env:CC = "$tools/llvm-21.1.8/bin/clang-cl.exe"
-$env:CXX = "$tools/llvm-21.1.8/bin/clang-cl.exe"
+# Build Codegen for the HOST with the pinned clang-cl (no MSVC exists here),
+# then present the fresh binary as the cached generator: the age check uses
+# it instead of trying to compile a host generator during the cross-build.
+& cmake -S "$tools/bindings-78d5bb4/codegen" -B "$tools/codegen-host-build" -G Ninja `
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+Check-Exit 'Host Codegen configure'
+& cmake --build "$tools/codegen-host-build" --config Release --parallel 4
+Check-Exit 'Host Codegen compilation'
+New-Item -ItemType Directory -Force "$repo/build-android/bindings/codegen" | Out-Null
+Copy-Item "$tools/codegen-host-build/Codegen.exe" "$repo/build-android/bindings/codegen/Codegen.exe" -Force
+(Get-Item "$repo/build-android/bindings/codegen/Codegen.exe").LastWriteTime = Get-Date
 
 & cmake -S $repo -B "$repo/build-android" -G Ninja `
     -DCMAKE_TOOLCHAIN_FILE="$tools/android-ndk-r28/build/cmake/android.toolchain.cmake" `
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-23 `
-    -DCMAKE_BUILD_TYPE=Release -DSKIP_BUILDING_CODEGEN=OFF `
+    -DCMAKE_BUILD_TYPE=Release `
     -DGEODE_DISABLE_PRECOMPILED_HEADERS=ON -DBUILD_TESTING=ON
 Check-Exit 'Android configure'
 & cmake --build "$repo/build-android" --config Release --parallel 4
