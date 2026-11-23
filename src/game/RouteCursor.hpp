@@ -23,24 +23,26 @@ inline bool isCompatiblePhysicsTick(float dt, bool half, bool /*last*/) {
     return std::fabs(dt - target) <= NativeTickSeconds * .001f;
 }
 
-// One logical route tick per native update, injected at its first substep.
-// last=true closes the current update; the NEXT call opens the next one.
-// Pure state, independent of Geode, so the boundary logic is unit-testable.
-class PhysicsTickGate {
+// One route tick per physics substep (1/240 s), not per native update frame:
+// an update can carry several physics substeps. A full substep is one tick;
+// two half substeps make one tick. Independent of Geode for unit testing.
+class SubstepAccumulator {
 public:
-    void reset() { open_ = true; injected_ = false; }
+    void reset() { half_ = 0; }
 
-    // True exactly once per native update, at the substep that gets input.
-    bool shouldInject() {
-        if (!open_) { open_ = true; injected_ = false; }
-        return !injected_;
+    // Whether this substep should receive the current tick's mask.
+    bool shouldInject(bool half) const { return !half || half_ == 0; }
+
+    // Advance physics time by one substep. Returns how many route ticks
+    // completed (0 or 1).
+    int advance(bool half) {
+        if (!half) return 1; // full substep = one tick
+        half_ ^= 1;
+        return half_ == 0 ? 1 : 0; // second half completes the tick
     }
-    void markInjected() { injected_ = true; }
-    void endCall(bool last) { if (last) open_ = false; }
 
 private:
-    bool open_ = true;
-    bool injected_ = false;
+    int half_ = 0;
 };
 
 class RouteCursor final {

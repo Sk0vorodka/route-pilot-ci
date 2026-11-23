@@ -41,31 +41,28 @@ int main() {
         check(isLogicalPhysicsTick(NativeTickSeconds, false, true), "final native substep counts");
         check(!isLogicalPhysicsTick(NativeTickSeconds / 2.f, true, false), "CBF half step does not count");
 
-        // Native update boundaries: one injection per update, even with
-        // multiple substeps — the closing substep is not a new update.
-        PhysicsTickGate gate;
-        check(gate.shouldInject(), "first substep injects");
-        gate.markInjected();
-        gate.endCall(true);
-        check(gate.shouldInject(), "next single-substep update injects");
-        gate.markInjected();
-        gate.endCall(true);
-        // Two-substep update: first injects, second must NOT be a new update.
-        check(gate.shouldInject(), "multi-substep update injects at its first substep");
-        gate.markInjected();
-        gate.endCall(false);
-        check(!gate.shouldInject(), "second substep of the same update is not a new tick");
-        gate.endCall(true);
-        check(gate.shouldInject(), "update after the closing substep injects");
-        gate.markInjected();
-        gate.endCall(true);
-        // The exact regression: last=false then last=true must not double-fire.
-        gate.reset();
-        check(gate.shouldInject(), "regression: first substep");
-        gate.markInjected();
-        gate.endCall(false);
-        check(!gate.shouldInject(), "regression: closing substep does not inject again");
-        gate.endCall(true);
+        // One route tick per physics substep, not per update frame: a frame
+        // with several substeps advances several route ticks.
+        SubstepAccumulator acc;
+        check(acc.shouldInject(false), "full substep injects");
+        check(acc.advance(false) == 1, "full substep completes one tick");
+        check(acc.shouldInject(false), "next full substep is a new tick");
+        check(acc.advance(false) == 1, "another full tick");
+        // Half pair: first half injects, second half completes the tick.
+        check(acc.shouldInject(true), "first half substep injects");
+        check(acc.advance(true) == 0, "first half does not complete a tick");
+        check(!acc.shouldInject(true), "second half does not inject again");
+        check(acc.advance(true) == 1, "second half completes the tick");
+        check(acc.shouldInject(false), "full substep after a half pair");
+        check(acc.advance(false) == 1, "full substep completes after halves");
+        // A 60 FPS frame has four full substeps: four route ticks.
+        acc.reset();
+        int ticks = 0;
+        for (int i = 0; i < 4; ++i) {
+            check(acc.shouldInject(false), "every substep in a 60 FPS frame injects");
+            ticks += acc.advance(false);
+        }
+        check(ticks == 4, "four substeps complete four route ticks");
         check(!isLogicalPhysicsTick(0, false, true), "zero delta does not count");
         check(!isLogicalPhysicsTick(-1, false, false), "negative delta does not count");
         check(!isLogicalPhysicsTick(std::numeric_limits<float>::quiet_NaN(), false, false), "nonfinite delta rejected");

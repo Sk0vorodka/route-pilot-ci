@@ -27,8 +27,7 @@ namespace {
         Phase phase = Phase::Claimed;
         std::uint8_t held = 0;
         unsigned traces = 0;
-        PhysicsTickGate gate; // One logical tick per native update.
-        bool injectedBoundary = false;
+        SubstepAccumulator substeps; // One route tick per physics substep.
         bool resetSeen = false;
         bool divergenceLogged = false;
     };
@@ -214,8 +213,7 @@ void autopilotReset(PlayLayer* layer, std::function<void()> const& reset) {
     }
     auto& controller = *s_controller;
     controller.phase = Phase::Resetting;
-    controller.gate.reset();
-    controller.injectedBoundary = false;
+    controller.substeps.reset();
     applyMask(controller, 0, true);
     layer->m_queuedButtons.clear();
     controller.cursor.rewind();
@@ -233,15 +231,6 @@ void autopilotBeforeTick(GJBaseGameLayer* base, float dt, bool half, bool last) 
     if (!autopilotOwns(base)) return;
     auto& controller = *s_controller;
     auto layer = controller.layer;
-    // last=true marks the FINAL substep of the current update — the next call
-    // opens a new update. Reopening on the closing substep itself injected a
-    // second route tick into the same update whenever a frame had multiple
-    // substeps, which made real play run faster than the study simulation.
-    struct EndGuard {
-        PhysicsTickGate& gate;
-        bool last;
-        ~EndGuard() { gate.endCall(last); }
-    } end{controller.gate, last};
     if (controller.phase == Phase::Claimed || controller.phase == Phase::Resetting) return;
     if (!compatible(layer, controller.prepared)) { stop("native input/physics mode changed", false); return; }
     if (layer->m_isPaused || !layer->m_started || layer->m_playerDied ||
@@ -251,49 +240,44 @@ void autopilotBeforeTick(GJBaseGameLayer* base, float dt, bool half, bool last) 
         stop("native physics boundary is not the validated 240-Hz step", true);
         return;
     }
-    // One input per logical tick, applied at its first substep — the same
-    // point where the study simulation applies it.
-    if (!controller.gate.shouldInject()) return;
-    auto mask = controller.cursor.mask();
-    if (!mask) { stop("route exhausted without genuine native completion", true); return; }
-    layer->m_queuedButtons.clear(); // Scope strictly to this real controller.
-    applyMask(controller, *mask);
-    controller.gate.markInjected();
-    controller.injectedBoundary = true;
-    controller.phase = Phase::Running;
-    // Compare the real position with the study's trajectory: index t holds
-    // the expected position after t route ticks, i.e. exactly now.
-    if (auto player = layer->m_player1) {
-        auto tick = controller.cursor.tick();
-        float actualX = player->getPositionX();
-        float actualY = player->getPositionY();
-        if (tick < controller.prepared.pathX.size()) {
-            float expectedX = controller.prepared.pathX[tick];
-            float expectedY = controller.prepared.pathY[tick];
-            float dx = actualX - expectedX;
-            float dy = actualY - expectedY;
-            if (!controller.divergenceLogged &&
-                (std::fabs(dx) > .5f || std::fabs(dy) > .5f)) {
-                controller.divergenceLogged = true;
-                log::warn("Route divergence at tick {}: expected ({:.1f}, {:.1f}), actual ({:.1f}, {:.1f}), dx {:.1f} dy {:.1f}.",
-                    tick, expectedX, expectedY, actualX, actualY, dx, dy);
+    // One route tick per physics substep (1/240 s), not per update frame:
+    // a full substep is one tick, two half substeps make one tick. This is
+    // what keeps the real run aligned with the study's trajectory.
+    if (controller.substeps.shouldInject(half)) {
+        auto mask = controller.cursor.mask();
+        if (!mask) { stop("route exhausted without genuine native completion", true); return; }
+        layer->m_queuedButtons.clear(); // Scope strictly to this real controller.
+        applyMask(controller, *mask);
+        controller.phase = Phase::Running;
+        // Compare the real position with the study's trajectory: index t holds
+        // the expected position after t route ticks, i.e. exactly now.
+        if (auto player = layer->m_player1) {
+            auto tick = controller.cursor.tick();
+            float actualX = player->getPositionX();
+            float actualY = player->getPositionY();
+            if (tick < controller.prepared.pathX.size()) {
+                float expectedX = controller.prepared.pathX[tick];
+                float expectedY = controller.prepared.pathY[tick];
+                float dx = actualX - expectedX;
+                float dy = actualY - expectedY;
+                if (!controller.divergenceLogged &&
+                    (std::fabs(dx) > .5f || std::fabs(dy) > .5f)) {
+                    controller.divergenceLogged = true;
+                    log::warn("Route divergence at tick {}: expected ({:.1f}, {:.1f}), actual ({:.1f}, {:.1f}), dx {:.1f} dy {:.1f}.",
+                        tick, expectedX, expectedY, actualX, actualY, dx, dy);
+                }
+            }
+            if (controller.traces++ < 3) {
+                log::info("Native boundary tick={} dt={} half={} last={} mask={} expected=({}{:.1f}, {:.1f}) actual=({:.1f}, {:.1f})",
+                    tick, dt, half, last, static_cast<int>(*mask),
+                    tick < controller.prepared.pathX.size() ? "" : "no path ",
+                    tick < controller.prepared.pathX.size() ? controller.prepared.pathX[tick] : 0.f,
+                    tick < controller.prepared.pathY.size() ? controller.prepared.pathY[tick] : 0.f,
+                    actualX, actualY);
             }
         }
-        if (controller.traces++ < 3) {
-            log::info("Native boundary tick={} dt={} half={} last={} mask={} expected=({}{:.1f}, {:.1f}) actual=({:.1f}, {:.1f})",
-                tick, dt, half, last, static_cast<int>(*mask),
-                tick < controller.prepared.pathX.size() ? "" : "no path ",
-                tick < controller.prepared.pathX.size() ? controller.prepared.pathX[tick] : 0.f,
-                tick < controller.prepared.pathY.size() ? controller.prepared.pathY[tick] : 0.f,
-                actualX, actualY);
-        }
     }
-}
-
-void autopilotAfterTick(GJBaseGameLayer* layer, float dt, bool half, bool last) {
-    if (!autopilotOwns(layer) || !s_controller->injectedBoundary) return;
-    s_controller->cursor.consume();
-    s_controller->injectedBoundary = false;
+    if (controller.substeps.advance(half)) controller.cursor.consume();
 }
 
 void autopilotDied(PlayLayer* layer) {

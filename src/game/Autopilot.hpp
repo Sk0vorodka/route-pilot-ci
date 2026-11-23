@@ -24,7 +24,6 @@ bool withNativeResetSeed(PlayLayer* layer, std::uint64_t seed,
 bool claimAutopilot(PlayLayer* layer, GJGameLevel* level);
 void autopilotSetup(PlayLayer* layer);
 void autopilotBeforeTick(GJBaseGameLayer* layer, float dt, bool half, bool last);
-void autopilotAfterTick(GJBaseGameLayer* layer, float dt, bool half, bool last);
 bool autopilotOwns(GJBaseGameLayer* layer);
 bool autopilotInjecting();
 void autopilotReset(PlayLayer* layer, std::function<void()> const& reset);
