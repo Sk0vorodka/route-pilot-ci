@@ -40,6 +40,9 @@ New-Item -ItemType Directory -Force "$repo/build-android/bindings/codegen" | Out
 Copy-Item "$tools/codegen-host-build/Codegen.exe" "$repo/build-android/bindings/codegen/Codegen.exe" -Force
 (Get-Item "$repo/build-android/bindings/codegen/Codegen.exe").LastWriteTime = Get-Date
 
+& geode sdk install-binaries --platform android64
+Check-Exit 'Geode Android loader binaries'
+
 & cmake -S $repo -B "$repo/build-android" -G Ninja `
     -DCMAKE_TOOLCHAIN_FILE="$tools/android-ndk-r28/build/cmake/android.toolchain.cmake" `
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-23 `
