@@ -268,6 +268,29 @@ void SolverPopup::startSearch(char const* detail) {
     m_session->releaseInputs();
     m_session->setSeed(m_seed);
     m_stats = {};
+
+    // Cheap heuristic first: many structures are solved by simply holding the
+    // button (the cube auto-jumps on landing). One full-hold replay costs a
+    // single candidate instead of thousands of beam branches. Only classic
+    // non-platformer levels: platformer movement is not a hold-jump.
+    auto layer = m_session->layer();
+    if (!layer->m_isPlatformer && !m_session->level()->m_twoPlayerMode) {
+        SavedRoute hold;
+        hold.seed = m_seed;
+        hold.fingerprint = m_fingerprint;
+        hold.actions = {{1, 3000}}; // hold jump for up to 12.5 s of gameplay
+        hold.ticks = 3000;
+        if (m_cursor.reset(*m_session, hold)) {
+            auto status = ValidationCursor::Status::Running;
+            while ((status = m_cursor.step(*m_session, hold.actions)) == ValidationCursor::Status::Running) {}
+            if (status == ValidationCursor::Status::Complete) {
+                log::info("Route Pilot: solved by holding the button (heuristic hold candidate).");
+                acceptRoute(std::move(hold), false);
+                return;
+            }
+        }
+    }
+
     SearchSettings settings;
     settings.prefixReplay = true;
     auto layer = m_session->layer();
