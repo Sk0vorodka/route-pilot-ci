@@ -673,6 +673,53 @@ void prefixReplayAndBudgets() {
     CHECK(timeout.ticks == timeoutTicks + 1 && wallLimited.stats().memoryBytes == 0);
 }
 
+void deathGuidedLookahead() {
+    const auto course = [] {
+        return exact({0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0});
+    };
+    const Route expected{{0, 3}, {1, 1}, {0, 4}, {1, 1}, {0, 4}, {1, 1}, {0, 2}};
+    SearchSettings settings;
+    settings.prefixReplay = true;
+    settings.maxRunTicks = 16;
+
+    auto baselineSim = course();
+    settings.deathGuidance = false;
+    Search baseline(baselineSim, settings);
+    CHECK(run(baseline) == SearchStatus::Solved);
+    CHECK(baseline.solution() == expected);
+
+    auto guidedSim = course();
+    settings.deathGuidance = true;
+    Search guided(guidedSim, settings);
+    CHECK(run(guided) == SearchStatus::Solved);
+    CHECK(guided.solution() == expected);
+    CHECK(guided.stats().explored < baseline.stats().explored);
+    CHECK(guided.stats().simulatedTicks == guidedSim.ticks);
+    std::cout << "Death-guided triple-obstacle course: explored "
+              << baseline.stats().explored << " -> " << guided.stats().explored
+              << ", ticks " << baseline.stats().simulatedTicks << " -> "
+              << guided.stats().simulatedTicks << '\n';
+
+    // Guidance is mask-based, not cube-specific: the same local survival
+    // policy must work for every reported player mode and independent controls.
+    settings.maxRunTicks = 4;
+    for (std::uint8_t mode = 0; mode != 8; ++mode) {
+        auto sim = exact({0, 1, 0, 1});
+        sim.initial.mode = mode;
+        Search search(sim, settings);
+        CHECK(run(search) == SearchStatus::Solved);
+        CHECK(search.solution() == Route{{0, 1}, {1, 1}, {0, 1}, {1, 1}});
+    }
+    for (const auto platformer : {false, true}) {
+        auto sim = exact({0, 1, 0, 1});
+        settings.platformer = platformer;
+        settings.twoPlayer = true;
+        Search search(sim, settings);
+        CHECK(run(search) == SearchStatus::Solved);
+        CHECK(search.solution() == Route{{0, 1}, {1, 1}, {0, 1}, {1, 1}});
+    }
+}
+
 void nondeterministicPrefixFailures() {
     SearchSettings settings;
     settings.prefixReplay = true;
@@ -733,6 +780,7 @@ int main() {
     canonicalRejectedRoutes();
     validationFailureBound();
     prefixReplayAndBudgets();
+    deathGuidedLookahead();
     nondeterministicPrefixFailures();
     std::cout << "All Route Pilot search tests passed\n";
 }

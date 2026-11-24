@@ -55,6 +55,17 @@ int main() {
         check(acc.advance(true) == 1, "second half completes the tick");
         check(acc.shouldInject(false), "full substep after a half pair");
         check(acc.advance(false) == 1, "full substep completes after halves");
+        // A full boundary must not leave a stale half that suppresses the
+        // next half-step's input and consumes a tick without injecting it.
+        acc.reset();
+        check(acc.shouldInject(true), "mixed sequence first half injects");
+        check(acc.advance(true) == 0, "mixed sequence first half waits");
+        check(acc.shouldInject(false), "mixed sequence full boundary injects");
+        check(acc.advance(false) == 1, "mixed sequence full boundary completes");
+        check(acc.shouldInject(true), "half after full starts a fresh pair");
+        check(acc.advance(true) == 0, "fresh first half waits");
+        check(!acc.shouldInject(true), "fresh second half reuses its mask");
+        check(acc.advance(true) == 1, "fresh second half completes");
         // A 60 FPS frame has four full substeps: four route ticks.
         acc.reset();
         int ticks = 0;

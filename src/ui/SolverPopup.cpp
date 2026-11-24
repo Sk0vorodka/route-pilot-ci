@@ -156,6 +156,9 @@ bool SolverPopup::init(GJGameLevel* level) {
 }
 
 void SolverPopup::beginAttempt(bool tryCache) {
+    // A new attempt supersedes the route that was previously armed for the
+    // level page's ordinary Play button.
+    pilot::disarmAutopilot("a new route attempt superseded the prepared route");
     // Keep the shared simulation alive across retries; only the search state
     // resets. The hidden PlayLayer load is far too expensive for a click.
     if (m_search) {
@@ -163,6 +166,7 @@ void SolverPopup::beginAttempt(bool tryCache) {
         m_search.reset();
     }
     m_cached.reset();
+    m_candidate.reset();
     m_verified.reset();
     auto mod = Mod::get();
     m_timeLimit = std::chrono::seconds(std::clamp(mod->getSettingValue<int>("search-seconds"), 10, 3600));
@@ -220,9 +224,11 @@ void SolverPopup::update(float) {
         }
         switch (m_phase) {
             case Phase::Loading: pumpLoading(); break;
+            case Phase::TestingHold: pumpHold(); break;
             case Phase::ValidatingCache: pumpCachedRoute(); break;
             case Phase::Searching:
             case Phase::ValidatingSearch: pumpSearch(); break;
+            case Phase::RecordingRoute: pumpRecording(); break;
             default: return;
         }
         if (m_session) refreshStats();
@@ -270,26 +276,25 @@ void SolverPopup::startSearch(char const* detail) {
     m_stats = {};
 
     // Cheap heuristic first: many structures are solved by simply holding the
-    // button (the cube auto-jumps on landing). One full-hold replay costs a
-    // single candidate instead of thousands of beam branches. Only classic
-    // non-platformer levels: platformer movement is not a hold-jump.
+    // button (the cube auto-jumps on landing). It is only a warm-start; the
+    // death-guided beam search remains available after any mismatch.
     if (!m_session->layer()->m_isPlatformer && !m_session->level()->m_twoPlayerMode) {
         SavedRoute hold;
         hold.seed = m_seed;
         hold.fingerprint = m_fingerprint;
         hold.actions = {{1, 3000}}; // hold jump for up to 12.5 s of gameplay
         hold.ticks = 3000;
-        if (m_cursor.reset(*m_session, hold)) {
-            auto status = ValidationCursor::Status::Running;
-            while ((status = m_cursor.step(*m_session, hold.actions)) == ValidationCursor::Status::Running) {}
-            if (status == ValidationCursor::Status::Complete) {
-                log::info("Route Pilot: solved by holding the button (heuristic hold candidate).");
-                acceptRoute(std::move(hold), false);
-                return;
-            }
+        m_candidate.emplace(std::move(hold));
+        if (m_cursor.reset(*m_session, *m_candidate)) {
+            setPhase(Phase::TestingHold, "Searching", "Testing a full-hold input before branching.");
+            return;
         }
+        m_candidate.reset();
     }
+    startBeamSearch(detail);
+}
 
+void SolverPopup::startBeamSearch(char const* detail) {
     SearchSettings settings;
     settings.prefixReplay = true;
     auto layer = m_session->layer();
@@ -302,11 +307,38 @@ void SolverPopup::startSearch(char const* detail) {
     settings.maxWallTime = std::chrono::duration_cast<std::chrono::milliseconds>(m_timeLimit);
     settings.maxSimTicks = 5'000'000;
     settings.maxRunTicks = 432'000;
-    log::info("Route Pilot starts searching \"{}\" (id {}, seed {}, {}, frontier {}).",
+    log::info("Route Pilot starts death-guided search \"{}\" (id {}, seed {}, {}, frontier {}).",
         m_level->m_levelName, m_level->m_levelID, m_seed,
         layer->m_isPlatformer ? "platformer" : "classic", m_frontierSize);
     m_search = std::make_unique<Search>(*m_session, std::move(settings));
     setPhase(Phase::Searching, "Searching", detail);
+}
+
+void SolverPopup::pumpHold() {
+    if (!m_candidate) {
+        startBeamSearch("Trying input sequences in the game simulation.");
+        return;
+    }
+    auto end = std::min(m_deadline, Clock::now() + m_workSlice);
+    auto status = m_cursor.status(m_candidate->actions);
+    while (status == ValidationCursor::Status::Running && Clock::now() < end) {
+        status = m_cursor.step(*m_session, m_candidate->actions);
+        ++m_stats.simulatedTicks;
+        m_stats.bestProgress = std::max(m_stats.bestProgress, observedPercent(m_cursor.observation()));
+    }
+    if (!m_session->error().empty()) {
+        finish(Phase::Error, m_session->error().c_str());
+        return;
+    }
+    if (status == ValidationCursor::Status::Complete) {
+        auto route = std::move(*m_candidate);
+        m_candidate.reset();
+        log::info("Route Pilot: solved by holding the button; recording an independent replay.");
+        acceptRoute(std::move(route), false);
+    } else if (status == ValidationCursor::Status::Mismatch) {
+        m_candidate.reset();
+        startBeamSearch("Full hold failed. Using death-guided input search.");
+    }
 }
 
 void SolverPopup::pumpSearch() {
@@ -400,23 +432,46 @@ void SolverPopup::pumpCachedRoute() {
 }
 
 void SolverPopup::acceptRoute(SavedRoute route, bool fromCache) {
-    // The autopilot compares the real player position against the study's
-    // trajectory tick by tick. Cache validation already produced the path;
-    // a fresh search replays the route once more here — an independent
-    // re-verification that also records it.
+    // Cache validation already produced a path. A fresh candidate starts a
+    // separate resumable replay here; completion is finalized by pumpRecording.
     if (!fromCache) {
-        setPhase(Phase::ValidatingSearch, "Validating", "Recording the route trajectory.");
-        if (!m_cursor.reset(*m_session, route)) {
+        m_candidate.emplace(std::move(route));
+        setPhase(Phase::RecordingRoute, "Validating", "Recording the route trajectory.");
+        if (!m_cursor.reset(*m_session, *m_candidate)) {
+            m_candidate.reset();
             finish(Phase::Error, "Could not replay the verified route.");
-            return;
         }
-        ValidationCursor::Status status = ValidationCursor::Status::Running;
-        while ((status = m_cursor.step(*m_session, route.actions)) == ValidationCursor::Status::Running) {}
-        if (status != ValidationCursor::Status::Complete) {
-            finish(Phase::Error, "The verified route did not replay cleanly.");
-            return;
-        }
+        return;
     }
+    finishRoute(std::move(route), true);
+}
+
+void SolverPopup::pumpRecording() {
+    if (!m_candidate) {
+        finish(Phase::Error, "The route recording state was lost.");
+        return;
+    }
+    auto end = std::min(m_deadline, Clock::now() + m_workSlice);
+    auto status = m_cursor.status(m_candidate->actions);
+    while (status == ValidationCursor::Status::Running && Clock::now() < end) {
+        status = m_cursor.step(*m_session, m_candidate->actions);
+        ++m_stats.simulatedTicks;
+        m_stats.bestProgress = std::max(m_stats.bestProgress, observedPercent(m_cursor.observation()));
+    }
+    if (!m_session->error().empty()) {
+        finish(Phase::Error, m_session->error().c_str());
+        return;
+    }
+    if (status == ValidationCursor::Status::Complete) {
+        auto route = std::move(*m_candidate);
+        m_candidate.reset();
+        finishRoute(std::move(route), false);
+    } else if (status == ValidationCursor::Status::Mismatch) {
+        finish(Phase::Error, "The verified route did not replay cleanly.");
+    }
+}
+
+void SolverPopup::finishRoute(SavedRoute route, bool fromCache) {
     // The path must be attached before readyRoute copies the route into the
     // autopilot's prepared state — the order here mattered once already.
     route.pathX = m_cursor.pathX();
@@ -475,6 +530,7 @@ void SolverPopup::stopSearch() {
     if (m_search) m_search->cancel();
     m_search.reset();
     m_cached.reset();
+    m_candidate.reset();
 }
 
 void SolverPopup::onRetry(CCObject*) {

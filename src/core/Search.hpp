@@ -67,6 +67,7 @@ struct SearchSettings {
     bool platformer = false;
     bool twoPlayer = false; // Independent P2 controls. Shared dual uses false.
     bool prefixReplay = false; // Reconstruct branches from reset; no snapshots.
+    bool deathGuidance = true; // Prioritize surviving siblings near a failed branch.
     std::vector<std::uint32_t> actionTicks = {1, 2, 4, 8, 16, 32};
     std::size_t beamWidth = 12; // Retained states per progress bucket.
     std::size_t progressBuckets = 16; // Equal bands across [0, 100].

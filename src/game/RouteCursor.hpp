@@ -36,7 +36,9 @@ public:
     // Advance physics time by one substep. Returns how many route ticks
     // completed (0 or 1).
     int advance(bool half) {
-        if (!half) return 1; // full substep = one tick
+        // A full boundary starts a fresh tick after a mode/boundary switch.
+        // Never pair a later half-step with a stale half from before it.
+        if (!half) { half_ = 0; return 1; }
         half_ ^= 1;
         return half_ == 0 ? 1 : 0; // second half completes the tick
     }

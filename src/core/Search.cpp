@@ -78,6 +78,8 @@ struct Node {
     std::shared_ptr<Trace> trace;
     std::shared_ptr<Snapshot> snapshot;
     std::size_t snapshotBytes = 0;
+    std::uint64_t rescueGeneration = 0;
+    std::uint32_t rescueDistance = 0;
 };
 
 bool better(Node const& first, Node const& second) {
@@ -346,15 +348,33 @@ private:
             // Round-robin between occupied progress bands, best-first within a band.
             auto best = frontier.end();
             auto bestDistance = bucketSizes.size();
-            for (auto it = frontier.begin(); it != frontier.end(); ++it) {
-                const auto distance = it->bucket >= nextBucket_ ? it->bucket - nextBucket_ :
-                    bucketSizes.size() - (nextBucket_ - it->bucket);
-                if (distance < bestDistance || (distance == bestDistance && better(*it, *best))) {
-                    best = it;
-                    bestDistance = distance;
+            if (settings_.deathGuidance) {
+                // A death proves at least one local action wrong. Continue the
+                // closest surviving sibling first, but retain every live branch
+                // for the ordinary beam fallback when both actions survive.
+                for (auto it = frontier.begin(); it != frontier.end(); ++it) {
+                    if (!it->rescueGeneration) continue;
+                    if (best == frontier.end() ||
+                        it->rescueGeneration > best->rescueGeneration ||
+                        (it->rescueGeneration == best->rescueGeneration &&
+                         (it->rescueDistance < best->rescueDistance ||
+                          (it->rescueDistance == best->rescueDistance && better(*it, *best))))) {
+                        best = it;
+                    }
+                }
+            }
+            if (best == frontier.end()) {
+                for (auto it = frontier.begin(); it != frontier.end(); ++it) {
+                    const auto distance = it->bucket >= nextBucket_ ? it->bucket - nextBucket_ :
+                        bucketSizes.size() - (nextBucket_ - it->bucket);
+                    if (distance < bestDistance || (distance == bestDistance && better(*it, *best))) {
+                        best = it;
+                        bestDistance = distance;
+                    }
                 }
             }
             parent_ = std::move(*best);
+            parentDeathGeneration_ = 0;
             --bucketSizes[parent_.bucket];
             frontier.erase(best);
             nextBucket_ = (parent_.bucket + 1) % bucketSizes.size();
@@ -435,6 +455,21 @@ private:
         return true;
     }
 
+    void noteDeath(std::uint8_t mask) {
+        if (!settings_.deathGuidance) return;
+        const auto deathTick = parent_.ticks + actionTicks_;
+        const auto generation = ++deathGeneration_;
+        parentDeathGeneration_ = generation;
+        parentDeathTick_ = deathTick;
+        parentDeathMask_ = mask;
+        for (auto& node : working_->frontier) {
+            if (!node.trace || node.trace->parent.get() != parent_.trace.get() ||
+                node.trace->action.mask == mask) continue;
+            node.rescueGeneration = generation;
+            node.rescueDistance = deathTick > node.ticks ? deathTick - node.ticks : 0;
+        }
+    }
+
     void searchStep() {
         if (!canStep()) {
             return;
@@ -453,6 +488,7 @@ private:
                 nextMask();
             }
         } else if (!last_.alive) {
+            noteDeath(mask);
             nextMask();
         } else if (actionTicks_ == settings_.maxRunTicks - parent_.ticks) {
             hitLimit_ = true;
@@ -569,6 +605,11 @@ private:
         if (node.ticks != 0) {
             node.trace = std::allocate_shared<Trace>(std::pmr::polymorphic_allocator<Trace>{&memory_},
                 parent_.trace, Action{masks_[maskIndex_], actionTicks_});
+        }
+        if (settings_.deathGuidance && deathGeneration_ &&
+            parentDeathGeneration_ == deathGeneration_ && masks_[maskIndex_] != parentDeathMask_) {
+            node.rescueGeneration = deathGeneration_;
+            node.rescueDistance = parentDeathTick_ > node.ticks ? parentDeathTick_ - node.ticks : 0;
         }
         // Reserve the node before capture. Count the temporary capture in the
         // peak too. Its byte estimate is available only after capture.
@@ -734,6 +775,10 @@ private:
     std::uint32_t prefixTicks_ = 0;
     bool parentSlot_ = false;
     bool candidateEmpty_ = false;
+    std::uint64_t deathGeneration_ = 0;
+    std::uint64_t parentDeathGeneration_ = 0;
+    std::uint32_t parentDeathTick_ = 0;
+    std::uint8_t parentDeathMask_ = 0;
     Observation last_;
     SearchStatus status_ = SearchStatus::Running;
     Phase phase_ = Phase::Ready;

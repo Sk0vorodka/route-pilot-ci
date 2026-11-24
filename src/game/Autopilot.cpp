@@ -37,15 +37,21 @@ namespace {
     auto& s_ready = *new std::optional<Prepared>;
     auto& s_armed = *new std::optional<Prepared>;
     auto& s_controller = *new std::unique_ptr<Controller>;
+    // Record policy belongs to the whole claimed native scene, not just the
+    // active controller: completion, death and native quit must not change it.
+    PlayLayer* s_statsLayer = nullptr;
+    bool s_statsSaveRecords = false;
     bool s_injecting = false;
 
     // CBF/COS are supported: the study simulation runs with the same settings
-    // as the real play, so their flags must simply agree with the route.
-    bool compatible(PlayLayer* layer, Prepared const& prepared) {
+    // as the real play, so their flags must simply agree with the route. The
+    // initial claimed reset predates native initialization of those two flags.
+    bool compatible(PlayLayer* layer, Prepared const& prepared, bool checkInputSteps = true) {
         return !layer->m_isPracticeMode && !layer->m_isTestMode &&
             !layer->m_startPosObject && !layer->m_useReplay &&
-            layer->m_clickBetweenSteps == prepared.clickBetweenSteps &&
-            layer->m_clickOnSteps == prepared.clickOnSteps;
+            (!checkInputSteps ||
+                (layer->m_clickBetweenSteps == prepared.clickBetweenSteps &&
+                 layer->m_clickOnSteps == prepared.clickOnSteps));
     }
 
     void applyMask(Controller& controller, std::uint8_t mask, bool force = false) {
@@ -138,6 +144,8 @@ void disarmAutopilot(char const* reason) {
 void shutdownAutopilot() {
     disarmAutopilot("game shutdown before director purge");
     s_page = nullptr;
+    s_statsLayer = nullptr;
+    s_statsSaveRecords = false;
 }
 
 bool withNativeResetSeed(PlayLayer* layer, std::uint64_t seed,
@@ -181,6 +189,9 @@ bool claimAutopilot(PlayLayer* layer, GJGameLevel* level) {
     controller->layer = layer;
     controller->prepared = std::move(prepared);
     if (!controller->cursor.prepare(controller->prepared.route.actions, controller->prepared.route.ticks)) return false;
+    s_statsLayer = layer;
+    s_statsSaveRecords = Mod::get()->getSettingValue<bool>("save-records");
+    log::info("Native autoplay record policy: {}.", s_statsSaveRecords ? "save records" : "do not save records");
     s_controller = std::move(controller);
     return true;
 }
@@ -189,6 +200,12 @@ bool autopilotOwns(GJBaseGameLayer* layer) {
     return s_controller && s_controller->layer == layer && s_controller->phase != Phase::Complete;
 }
 bool autopilotInjecting() { return s_injecting; }
+bool autopilotStatsSuppressed() { return s_statsLayer && !s_statsSaveRecords; }
+void autopilotAfterNativeExit(PlayLayer* layer) {
+    if (s_statsLayer != layer) return;
+    s_statsLayer = nullptr;
+    s_statsSaveRecords = false;
+}
 
 void autopilotSetup(PlayLayer* layer) {
     if (!autopilotOwns(layer)) return;
@@ -206,12 +223,16 @@ void autopilotSetup(PlayLayer* layer) {
 
 void autopilotReset(PlayLayer* layer, std::function<void()> const& reset) {
     if (!s_controller || s_controller->layer != layer) { reset(); return; }
-    if (!compatible(layer, s_controller->prepared)) {
+    auto& controller = *s_controller;
+    const bool initialClaimedReset = controller.phase == Phase::Claimed;
+    // During the initial native init CBF/COS still contain constructor
+    // defaults. Normal-mode protections stay active; setupHasCompleted makes
+    // the authoritative input-step comparison after native initialization.
+    if (!compatible(layer, controller.prepared, !initialClaimedReset)) {
         stop("restart is not a compatible normal-mode full reset", false);
         reset();
         return;
     }
-    auto& controller = *s_controller;
     controller.phase = Phase::Resetting;
     controller.substeps.reset();
     applyMask(controller, 0, true);

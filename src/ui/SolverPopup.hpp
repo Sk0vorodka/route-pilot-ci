@@ -25,7 +25,10 @@ public:
 
 private:
     using Clock = std::chrono::steady_clock;
-    enum class Phase { Loading, Searching, ValidatingCache, ValidatingSearch, Solved, Limit, Error, Closing };
+    enum class Phase {
+        Loading, TestingHold, Searching, ValidatingCache, ValidatingSearch,
+        RecordingRoute, Solved, Limit, Error, Closing
+    };
 
     bool init(GJGameLevel* level);
     void update(float dt) override;
@@ -34,9 +37,13 @@ private:
     void beginAttempt(bool tryCache);
     void pumpLoading();
     void startSearch(char const* detail);
+    void startBeamSearch(char const* detail);
+    void pumpHold();
     void pumpSearch();
     void pumpCachedRoute();
+    void pumpRecording();
     void acceptRoute(SavedRoute route, bool fromCache);
+    void finishRoute(SavedRoute route, bool fromCache);
     void finish(Phase phase, char const* detail);
     void setPhase(Phase phase, char const* title, char const* detail);
     void refreshStats();
@@ -49,6 +56,7 @@ private:
     std::shared_ptr<GameSession> m_session;
     std::unique_ptr<Search> m_search;
     std::optional<SavedRoute> m_cached;
+    std::optional<SavedRoute> m_candidate;
     std::optional<SavedRoute> m_verified;
     ValidationCursor m_cursor;
     Phase m_phase = Phase::Loading;

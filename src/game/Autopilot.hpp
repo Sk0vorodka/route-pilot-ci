@@ -26,6 +26,8 @@ void autopilotSetup(PlayLayer* layer);
 void autopilotBeforeTick(GJBaseGameLayer* layer, float dt, bool half, bool last);
 bool autopilotOwns(GJBaseGameLayer* layer);
 bool autopilotInjecting();
+bool autopilotStatsSuppressed();
+void autopilotAfterNativeExit(PlayLayer* layer);
 void autopilotReset(PlayLayer* layer, std::function<void()> const& reset);
 void autopilotDied(PlayLayer* layer);
 void autopilotCompleted(PlayLayer* layer);

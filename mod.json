@@ -1,7 +1,7 @@
 {
     "geode": "6.0.0-beta.1",
     "gd": { "win": "2.2091", "android": "2.2091" },
-    "version": "v0.5.10",
+    "version": "v0.5.11",
     "id": "artem.route_pilot",
     "name": "Route Pilot",
     "developer": "artem",
@@ -36,6 +36,12 @@
             "type": "bool",
             "name": "Remember verified routes",
             "default": true
+        },
+        "save-records": {
+            "type": "bool",
+            "name": "Save records during autoplay",
+            "description": "Allow native autoplay to save attempts, completions, coins and achievements. Hidden route search never saves progress. The choice is fixed when autoplay starts.",
+            "default": false
         }
     }
 }

@@ -14,11 +14,20 @@
 using namespace geode::prelude;
 using pilot::GameSession;
 
+namespace {
+bool suppressNativeStats() {
+    return GameSession::automated() || pilot::autopilotStatsSuppressed();
+}
+}
+
 class $modify(PilotPlayLayer, PlayLayer) {
     bool init(GJGameLevel* level, bool dontCreateObjects) {
         bool claimed = pilot::claimAutopilot(this, level);
         bool initialized = PlayLayer::init(level, dontCreateObjects);
-        if (!initialized && claimed) pilot::autopilotQuit(this);
+        if (!initialized && claimed) {
+            pilot::autopilotQuit(this);
+            pilot::autopilotAfterNativeExit(this);
+        }
         return initialized;
     }
 
@@ -31,6 +40,9 @@ class $modify(PilotPlayLayer, PlayLayer) {
     void onExit() override {
         pilot::autopilotQuit(this);
         PlayLayer::onExit();
+        // Keep the record policy alive through every native exit call. onQuit
+        // deliberately leaves the marker until this final cocos lifecycle hook.
+        pilot::autopilotAfterNativeExit(this);
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
@@ -89,22 +101,22 @@ class $modify(PilotPlayLayer, PlayLayer) {
     }
 
     void updateAttempts() {
-        if (GameSession::automated()) return;
+        if (suppressNativeStats()) return;
         PlayLayer::updateAttempts();
     }
 
     void commitJumps() {
-        if (GameSession::automated()) return;
+        if (suppressNativeStats()) return;
         PlayLayer::commitJumps();
     }
 
     void dtCommitPlaytime() {
-        if (GameSession::automated()) return;
+        if (suppressNativeStats()) return;
         PlayLayer::dtCommitPlaytime();
     }
 
     void dtFlushCells() {
-        if (GameSession::automated()) return;
+        if (suppressNativeStats()) return;
         PlayLayer::dtFlushCells();
     }
 
@@ -172,45 +184,45 @@ class $modify(PilotBaseLayer, GJBaseGameLayer) {
 
 class $modify(PilotLevelStats, GJGameLevel) {
     void savePercentage(int percent, bool practice, int clicks, int attempts, bool valid) {
-        if (GameSession::automated()) return;
+        if (suppressNativeStats()) return;
         GJGameLevel::savePercentage(percent, practice, clicks, attempts, valid);
     }
     void saveNewScore(int value, int type, int ticks, int clicks, int coins, std::string inputs, bool save) {
-        if (GameSession::automated()) return;
+        if (suppressNativeStats()) return;
         GJGameLevel::saveNewScore(value, type, ticks, clicks, coins, inputs, save);
     }
 };
 
 class $modify(PilotGlobalStats, GameStatsManager) {
     void incrementStat(char const* key, int amount) {
-        if (GameSession::automated()) return;
+        if (suppressNativeStats()) return;
         GameStatsManager::incrementStat(key, amount);
     }
     void completedLevel(GJGameLevel* level) {
-        if (GameSession::automated()) return;
+        if (suppressNativeStats()) return;
         GameStatsManager::completedLevel(level);
     }
     void completedDemonLevel(GJGameLevel* level) {
-        if (GameSession::automated()) return;
+        if (suppressNativeStats()) return;
         GameStatsManager::completedDemonLevel(level);
     }
     void completedStarLevel(GJGameLevel* level) {
-        if (GameSession::automated()) return;
+        if (suppressNativeStats()) return;
         GameStatsManager::completedStarLevel(level);
     }
     int awardCurrencyForLevel(GJGameLevel* level) {
-        if (GameSession::automated()) return 0;
+        if (suppressNativeStats()) return 0;
         return GameStatsManager::awardCurrencyForLevel(level);
     }
     void storeUserCoin(char const* key) {
-        if (GameSession::automated()) return;
+        if (suppressNativeStats()) return;
         GameStatsManager::storeUserCoin(key);
     }
 };
 
 class $modify(PilotAchievements, GameManager) {
     void completedAchievement(std::string key) {
-        if (GameSession::automated()) return;
+        if (suppressNativeStats()) return;
         GameManager::completedAchievement(key);
     }
 };
