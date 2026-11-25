@@ -673,6 +673,21 @@ void prefixReplayAndBudgets() {
     CHECK(timeout.ticks == timeoutTicks + 1 && wallLimited.stats().memoryBytes == 0);
 }
 
+void emptyCourseNeedsNoInput() {
+    Toy empty{[](World& world, std::uint8_t) {
+        world.observation.progress = 100.0f * static_cast<float>(world.tick) / 439.0f;
+        world.observation.complete = world.tick == 439;
+    }};
+    SearchSettings settings;
+    settings.prefixReplay = true;
+    settings.maxRunTicks = 439;
+    Search search(empty, settings);
+    CHECK(run(search) == SearchStatus::Solved);
+    CHECK(search.solution() == Route{{0, 439}});
+    std::cout << "Empty course: explored " << search.stats().explored
+              << ", ticks " << search.stats().simulatedTicks << '\n';
+}
+
 void deathGuidedLookahead() {
     const auto course = [] {
         return exact({0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0});
@@ -780,6 +795,7 @@ int main() {
     canonicalRejectedRoutes();
     validationFailureBound();
     prefixReplayAndBudgets();
+    emptyCourseNeedsNoInput();
     deathGuidedLookahead();
     nondeterministicPrefixFailures();
     std::cout << "All Route Pilot search tests passed\n";

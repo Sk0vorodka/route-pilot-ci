@@ -199,6 +199,16 @@ void GameSession::close() {
         if (m_layer) m_layer->unscheduleAllSelectors();
         m_scheduler->unscheduleAll();
         m_actions->removeAllActions();
+        if (m_layer) {
+            // Native scene transitions normally clear the previous level's
+            // objects outside onExit/destruction. A hidden PlayLayer has no
+            // such transition, so perform that cleanup explicitly before the
+            // next session is created.
+            const auto before = m_layer->m_objects ? m_layer->m_objects->count() : 0;
+            m_layer->removeAllObjects();
+            const auto after = m_layer->m_objects ? m_layer->m_objects->count() : 0;
+            log::info("Route Pilot simulation cleanup: objects {} -> {}.", before, after);
+        }
         if (m_host) {
             if (m_entered && m_host->isRunning()) m_host->onExit();
             m_host->removeAllChildrenWithCleanup(true);
@@ -252,6 +262,9 @@ bool GameSession::begin() {
     }
     m_layer = layer;
     sessions[layer] = this;
+    log::info("Route Pilot simulation content: id {}, version {}, objects {}, native-created {}.",
+        m_level->m_levelID, m_level->m_levelVersion,
+        layer->m_objects ? layer->m_objects->count() : 0, layer->m_objectsCreated);
     auto manager = GameManager::get();
     manager->m_playLayer = layer;
     manager->m_gameLayer = layer;
