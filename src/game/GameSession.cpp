@@ -392,7 +392,6 @@ bool GameSession::reset() {
     clearTerminal();
     m_held = 0;
     m_tick = 0;
-    m_deathLogs = 0;
     disableNodeInput(m_host);
     disableInput();
     return true;

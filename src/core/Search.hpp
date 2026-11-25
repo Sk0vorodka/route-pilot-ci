@@ -68,6 +68,8 @@ struct SearchSettings {
     bool twoPlayer = false; // Independent P2 controls. Shared dual uses false.
     bool prefixReplay = false; // Reconstruct branches from reset; no snapshots.
     bool deathGuidance = true; // Prioritize surviving siblings near a failed branch.
+    bool repairWarmStart = false; // Try local press/release repairs around each new death first.
+    std::size_t maxRepairAttempts = 256; // Bounded warm-start; beam search remains the fallback.
     std::vector<std::uint32_t> actionTicks = {1, 2, 4, 8, 16, 32};
     std::size_t beamWidth = 12; // Retained states per progress bucket.
     std::size_t progressBuckets = 16; // Equal bands across [0, 100].

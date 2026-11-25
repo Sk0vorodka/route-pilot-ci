@@ -297,6 +297,7 @@ void SolverPopup::startSearch(char const* detail) {
 void SolverPopup::startBeamSearch(char const* detail) {
     SearchSettings settings;
     settings.prefixReplay = true;
+    settings.repairWarmStart = true;
     auto layer = m_session->layer();
     settings.platformer = layer->m_isPlatformer;
     settings.twoPlayer = m_session->level()->m_twoPlayerMode;
@@ -307,7 +308,7 @@ void SolverPopup::startBeamSearch(char const* detail) {
     settings.maxWallTime = std::chrono::duration_cast<std::chrono::milliseconds>(m_timeLimit);
     settings.maxSimTicks = 5'000'000;
     settings.maxRunTicks = 432'000;
-    log::info("Route Pilot starts death-guided search \"{}\" (id {}, seed {}, {}, frontier {}).",
+    log::info("Route Pilot starts death-repair search \"{}\" (id {}, seed {}, {}, frontier {}).",
         m_level->m_levelName, m_level->m_levelID, m_seed,
         layer->m_isPlatformer ? "platformer" : "classic", m_frontierSize);
     m_search = std::make_unique<Search>(*m_session, std::move(settings));

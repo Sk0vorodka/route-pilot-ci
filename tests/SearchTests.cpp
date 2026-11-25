@@ -680,10 +680,12 @@ void emptyCourseNeedsNoInput() {
     }};
     SearchSettings settings;
     settings.prefixReplay = true;
+    settings.repairWarmStart = true;
     settings.maxRunTicks = 439;
     Search search(empty, settings);
     CHECK(run(search) == SearchStatus::Solved);
     CHECK(search.solution() == Route{{0, 439}});
+    CHECK(search.stats().explored == 0);
     std::cout << "Empty course: explored " << search.stats().explored
               << ", ticks " << search.stats().simulatedTicks << '\n';
 }

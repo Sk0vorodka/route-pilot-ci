@@ -132,6 +132,10 @@ public:
                     platformerMasks[p1] | (platformerMasks[p2] << 3));
             }
         }
+        if (settings_.repairWarmStart && status_ == SearchStatus::Running) {
+            repairCandidate_ = {};
+            phase_ = Phase::RepairReset;
+        }
     }
 
     SearchStatus pump(Milliseconds slice, std::uint64_t tickBudget) {
@@ -195,12 +199,34 @@ private:
         std::pmr::list<std::pmr::vector<Action>> rejected;
     };
 
-    enum class Phase { Ready, Reset, Observe, Root, Select, Restore, PrefixBuild,
+    enum class Phase { RepairReset, RepairObserve, RepairStep,
+                       Ready, Reset, Observe, Root, Select, Restore, PrefixBuild,
                        PrefixReset, PrefixObserve, PrefixStep, Step, Retain,
                        ReplayReset, ReplayObserve, ReplayStep };
 
     bool work() {
         switch (phase_) {
+        case Phase::RepairReset:
+            if (!sim_.reset()) {
+                finish(SearchStatus::SimulatorError);
+            } else {
+                phase_ = Phase::RepairObserve;
+            }
+            break;
+        case Phase::RepairObserve:
+            last_ = sim_.observe();
+            updateProgress();
+            if (last_.complete) {
+                solveRepair({});
+            } else if (!last_.alive) {
+                beginNextRepair();
+            } else {
+                phase_ = Phase::RepairStep;
+            }
+            break;
+        case Phase::RepairStep:
+            repairStep();
+            break;
         case Phase::Ready:
             if (!sim_.ready()) {
                 return false;
@@ -319,6 +345,154 @@ private:
             break;
         }
         return true;
+    }
+
+    static void appendAction(Route& route, std::uint8_t mask, std::uint32_t ticks) {
+        if (!ticks) return;
+        if (!route.empty() && route.back().mask == mask) {
+            route.back().ticks += ticks;
+        } else {
+            route.push_back({mask, ticks});
+        }
+    }
+
+    Route repairHistory(std::uint32_t ticks) const {
+        Route history;
+        auto remaining = ticks;
+        for (auto const& action : repairCandidate_) {
+            if (!remaining) break;
+            const auto count = std::min(action.ticks, remaining);
+            appendAction(history, action.mask, count);
+            remaining -= count;
+            if (count < action.ticks) break;
+        }
+        // A repair is extended without input until it dies or completes.
+        if (remaining) appendAction(history, 0, remaining);
+        return history;
+    }
+
+    static std::vector<std::uint8_t> flatten(Route const& route) {
+        std::vector<std::uint8_t> frames;
+        for (auto const& action : route) {
+            frames.insert(frames.end(), action.ticks, action.mask);
+        }
+        return frames;
+    }
+
+    static Route compress(std::vector<std::uint8_t> const& frames) {
+        Route route;
+        for (auto mask : frames) appendAction(route, mask, 1);
+        return route;
+    }
+
+    void solveRepair(Route route) {
+        route_ = std::move(route);
+        routeBytes_ = route_.capacity() * sizeof(Action);
+        if (!memory_.fits(routeBytes_)) {
+            finish(SearchStatus::BudgetExceeded);
+            return;
+        }
+        memory_.add(routeBytes_);
+        verified_ = true;
+    }
+
+    void beginNextRepair() {
+        if (repairQueueIndex_ == repairQueue_.size() ||
+            repairAttempts_ >= settings_.maxRepairAttempts || repairBestTick_ > 4096) {
+            // The bounded local strategy did not solve this level. Leave its
+            // temporary routes behind and continue with the ordinary beam.
+            repairQueue_.clear();
+            repairAttempted_.clear();
+            repairCandidate_.clear();
+            repairFrames_.clear();
+            phase_ = Phase::Ready;
+            return;
+        }
+        repairCandidate_ = std::move(repairQueue_[repairQueueIndex_++]);
+        repairAttempted_.push_back(repairCandidate_);
+        ++repairAttempts_;
+        ++stats_.explored;
+        repairIndex_ = 0;
+        repairOffset_ = 0;
+        repairTick_ = 0;
+        phase_ = Phase::RepairReset;
+    }
+
+    void enqueueRepair(Route candidate) {
+        if (candidate.empty() || candidate == repairCandidate_ ||
+            std::find(repairAttempted_.begin(), repairAttempted_.end(), candidate) != repairAttempted_.end() ||
+            std::find(repairQueue_.begin() + repairQueueIndex_, repairQueue_.end(), candidate) != repairQueue_.end()) {
+            return;
+        }
+        repairQueue_.push_back(std::move(candidate));
+    }
+
+    void generateRepairs() {
+        // Start with the usual jump lead, then widen the window. Offset zero
+        // changes the fatal tick itself; larger offsets act before it.
+        std::vector<std::uint32_t> offsets{32, 40, 48, 52, 56, 60, 64, 72, 80, 96, 24, 16, 8, 4, 0};
+        for (std::uint32_t offset = 1; offset <= 128; ++offset) {
+            if (std::find(offsets.begin(), offsets.end(), offset) == offsets.end()) {
+                offsets.push_back(offset);
+            }
+        }
+        const std::array<std::uint32_t, 11> durations{32, 16, 8, 24, 4, 48, 64, 1, 2, 12, repairBestTick_};
+        for (auto offset : offsets) {
+            if (offset >= repairBestTick_) continue;
+            const auto start = repairBestTick_ - offset - 1;
+            for (std::size_t maskIndex = 0; maskIndex < maskCount_; ++maskIndex) {
+                const auto mask = masks_[maskIndex];
+                for (auto duration : durations) {
+                    auto frames = repairFrames_;
+                    const auto end = std::min<std::uint32_t>(repairBestTick_, start + duration);
+                    std::fill(frames.begin() + start, frames.begin() + end, mask);
+                    enqueueRepair(compress(frames));
+                }
+            }
+        }
+    }
+
+    void finishRepairCandidate() {
+        auto history = repairHistory(repairTick_);
+        if (last_.complete) {
+            solveRepair(std::move(history));
+            return;
+        }
+        const auto score = percent(last_.progress);
+        const bool improved = score > repairBestProgress_ + .0001f ||
+            (score >= repairBestProgress_ - .0001f && repairTick_ > repairBestTick_);
+        if (improved) {
+            repairBestProgress_ = score;
+            repairBestTick_ = repairTick_;
+            repairFrames_ = flatten(history);
+            repairQueue_.clear();
+            repairQueueIndex_ = 0;
+            if (repairBestTick_ <= 4096) generateRepairs();
+        }
+        beginNextRepair();
+    }
+
+    void repairStep() {
+        if (!canStep()) return;
+        if (repairTick_ >= settings_.maxRunTicks) {
+            beginNextRepair();
+            return;
+        }
+        std::uint8_t mask = 0;
+        if (repairIndex_ < repairCandidate_.size()) {
+            mask = repairCandidate_[repairIndex_].mask;
+        }
+        last_ = sim_.step(mask);
+        ++repairTick_;
+        if (repairIndex_ < repairCandidate_.size() &&
+            ++repairOffset_ == repairCandidate_[repairIndex_].ticks) {
+            ++repairIndex_;
+            repairOffset_ = 0;
+        }
+        updateProgress();
+        if (last_.complete || !last_.alive || repairTick_ >= settings_.maxRunTicks) {
+            finishRepairCandidate();
+        }
     }
 
     void updateProgress() { stats_.bestProgress = std::max(stats_.bestProgress, percent(last_.progress)); }
@@ -775,6 +949,17 @@ private:
     std::uint32_t prefixTicks_ = 0;
     bool parentSlot_ = false;
     bool candidateEmpty_ = false;
+    Route repairCandidate_;
+    std::vector<Route> repairQueue_;
+    std::vector<Route> repairAttempted_;
+    std::vector<std::uint8_t> repairFrames_;
+    std::size_t repairIndex_ = 0;
+    std::size_t repairQueueIndex_ = 0;
+    std::size_t repairAttempts_ = 0;
+    std::uint32_t repairOffset_ = 0;
+    std::uint32_t repairTick_ = 0;
+    std::uint32_t repairBestTick_ = 0;
+    float repairBestProgress_ = -1.f;
     std::uint64_t deathGeneration_ = 0;
     std::uint64_t parentDeathGeneration_ = 0;
     std::uint32_t parentDeathTick_ = 0;

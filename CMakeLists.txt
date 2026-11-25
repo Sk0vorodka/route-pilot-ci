@@ -18,6 +18,15 @@ if(BUILD_TESTING OR PILOT_TESTS_ONLY)
     add_executable(pilot-route-cursor-tests tests/RouteCursorTests.cpp)
     target_link_libraries(pilot-route-cursor-tests PRIVATE pilot-search)
     add_test(NAME pilot-route-cursor COMMAND pilot-route-cursor-tests)
+
+    file(GLOB PILOT_GD_SIM_SOURCES CONFIGURE_DEPENDS
+        sim/gd-sim/src/*.cpp sim/gd-sim/src/Objects/*.cpp)
+    add_library(pilot-gd-sim STATIC ${PILOT_GD_SIM_SOURCES})
+    target_include_directories(pilot-gd-sim PUBLIC sim/gd-sim/include)
+    target_compile_features(pilot-gd-sim PUBLIC cxx_std_20)
+    add_executable(pilot-gd-search-tests tests/GdSimSearchTests.cpp)
+    target_link_libraries(pilot-gd-search-tests PRIVATE pilot-search pilot-gd-sim)
+    add_test(NAME pilot-gd-search COMMAND pilot-gd-search-tests)
 endif()
 
 if(PILOT_TESTS_ONLY)
