@@ -216,6 +216,8 @@ private:
         case Phase::RepairObserve:
             last_ = sim_.observe();
             updateProgress();
+            repairFlightAnchorY_ = static_cast<float>(last_.y);
+            repairLastMode_ = last_.mode;
             if (last_.complete) {
                 solveRepair({});
             } else if (!last_.alive) {
@@ -366,7 +368,14 @@ private:
             remaining -= count;
             if (count < action.ticks) break;
         }
-        // A repair is extended without input until it dies or completes.
+        for (auto const& action : repairTail_) {
+            if (!remaining) break;
+            const auto count = std::min(action.ticks, remaining);
+            appendAction(history, action.mask, count);
+            remaining -= count;
+        }
+        // The tail normally covers this exactly; keep a defensive fallback for
+        // a simulator that terminates before an expected tail can be recorded.
         if (remaining) appendAction(history, 0, remaining);
         return history;
     }
@@ -404,11 +413,13 @@ private:
             repairQueue_.clear();
             repairAttempted_.clear();
             repairCandidate_.clear();
+            repairTail_.clear();
             repairFrames_.clear();
             phase_ = Phase::Ready;
             return;
         }
         repairCandidate_ = std::move(repairQueue_[repairQueueIndex_++]);
+        repairTail_.clear();
         repairAttempted_.push_back(repairCandidate_);
         ++repairAttempts_;
         ++stats_.explored;
@@ -472,15 +483,36 @@ private:
         beginNextRepair();
     }
 
+    std::uint8_t repairContinuationMask() const {
+        if (last_.mode != 1) return 0;
+        // Ship needs active altitude control, not a default release after every
+        // repaired prefix. Enter a broad middle band, then damp vertical speed
+        // inside it instead of repeatedly falling into the next obstacle.
+        const auto target = repairFlightAnchorY_ + 120.f;
+        const auto delta = target - static_cast<float>(last_.y);
+        if (std::fabs(delta) > 45.f) return delta > 0.f ? 1 : 0;
+        const auto velocity = static_cast<float>(last_.vy);
+        if (velocity > 30.f) return 0;
+        if (velocity < -30.f) return 1;
+        return last_.heldMask & 1;
+    }
+
     void repairStep() {
         if (!canStep()) return;
         if (repairTick_ >= settings_.maxRunTicks) {
             beginNextRepair();
             return;
         }
+        if (last_.mode != repairLastMode_) {
+            repairFlightAnchorY_ = static_cast<float>(last_.y);
+            repairLastMode_ = last_.mode;
+        }
         std::uint8_t mask = 0;
         if (repairIndex_ < repairCandidate_.size()) {
             mask = repairCandidate_[repairIndex_].mask;
+        } else {
+            mask = repairContinuationMask();
+            appendAction(repairTail_, mask, 1);
         }
         last_ = sim_.step(mask);
         ++repairTick_;
@@ -950,6 +982,7 @@ private:
     bool parentSlot_ = false;
     bool candidateEmpty_ = false;
     Route repairCandidate_;
+    Route repairTail_;
     std::vector<Route> repairQueue_;
     std::vector<Route> repairAttempted_;
     std::vector<std::uint8_t> repairFrames_;
@@ -960,6 +993,8 @@ private:
     std::uint32_t repairTick_ = 0;
     std::uint32_t repairBestTick_ = 0;
     float repairBestProgress_ = -1.f;
+    float repairFlightAnchorY_ = 0.f;
+    std::uint8_t repairLastMode_ = 0;
     std::uint64_t deathGeneration_ = 0;
     std::uint64_t parentDeathGeneration_ = 0;
     std::uint32_t parentDeathTick_ = 0;
