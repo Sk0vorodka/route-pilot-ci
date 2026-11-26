@@ -1,7 +1,7 @@
 param([switch]$PrepareOnly)
 $ErrorActionPreference = 'Stop'
 $tools = 'C:/route-pilot-tools'
-$sdkCommit = '0bf4857770207b0f6df47ac8d5e615f013d757e9'
+$sdkCommit = 'fcbf84c15a18924df29c01636d46450f935c220c'
 $bindingsCommit = '78d5bb4eb0732dd636ae16d4dcf6e5ce84ec1221'
 
 function Check-Exit([string]$step) {
@@ -31,7 +31,7 @@ function Checkout-Pinned([string]$url, [string]$path, [string]$commit) {
 
 New-Item -ItemType Directory -Force $tools | Out-Null
 $env:CPM_SOURCE_CACHE = "$tools/cpm"
-$sdk = "$tools/geode-sdk-beta1"
+$sdk = "$tools/geode-sdk-6.0.0"
 $bindings = "$tools/bindings-78d5bb4"
 if ($PrepareOnly) {
     Checkout-Pinned 'https://github.com/geode-sdk/geode.git' $sdk $sdkCommit
@@ -42,10 +42,10 @@ if ($PrepareOnly) {
     if (!(Test-Path "$tools/geode-cli-4.0.2/geode.exe")) {
         Expand-Archive $cliZip "$tools/geode-cli-4.0.2" -Force
     }
-    $releaseZip = "$tools/geode-release-beta1-download/geode.zip"
+    $releaseZip = "$tools/geode-release-6.0.0-download/geode.zip"
     New-Item -ItemType Directory -Force (Split-Path $releaseZip) | Out-Null
-    Fetch 'https://github.com/geode-sdk/geode/releases/download/v6.0.0-beta.1/geode-v6.0.0-beta.1-win.zip' $releaseZip
-    $release = "$tools/geode-release-beta1"
+    Fetch 'https://github.com/geode-sdk/geode/releases/download/v6.0.0/geode-v6.0.0-win.zip' $releaseZip
+    $release = "$tools/geode-release-6.0.0"
     if (!(Test-Path $release)) { Expand-Archive $releaseZip $release }
     $importLibrary = Get-ChildItem $release -Recurse -Filter Geode.lib | Select-Object -First 1
     if (!$importLibrary) { throw 'The official release did not contain Geode.lib' }

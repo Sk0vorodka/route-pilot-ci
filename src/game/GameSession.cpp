@@ -2,14 +2,21 @@
 #include "replay/RouteStore.hpp"
 #include "game/Autopilot.hpp"
 
+#include <Geode/binding/CheckpointObject.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/GameManager.hpp>
+#include <Geode/binding/GameObjectPhysics.hpp>
+#include <Geode/binding/PlayerCheckpoint.hpp>
 #include <Geode/binding/PlayerObject.hpp>
+#include <Geode/binding/SavedActiveObjectState.hpp>
+#include <Geode/binding/SavedObjectStateRef.hpp>
+#include <Geode/binding/SavedSpecialObjectState.hpp>
 #include <Geode/binding/UILayer.hpp>
 #include <Geode/cocos/CCScheduler.h>
 #include <Geode/cocos/cocoa/CCAutoreleasePool.h>
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -171,6 +178,37 @@ public:
         manager->m_playLayer = m_previousPlay;
         manager->m_gameLayer = m_previousGame;
         currentSession = m_previous;
+    }
+};
+
+class GameSession::GameSnapshot final : public Snapshot {
+public:
+    Ref<CheckpointObject> checkpoint;
+    GameSession* owner = nullptr;
+    Observation observation;
+    std::uint64_t seed = 0;
+    std::uint64_t replaySeed = 0;
+    std::uint32_t tick = 0;
+    int currentStep = 0;
+    double extraDelta = 0;
+    std::uint8_t held = 0;
+    std::map<int, bool> buttons1;
+    std::map<int, bool> buttons2;
+
+    std::size_t retainedBytes() const noexcept override {
+        if (!checkpoint) return sizeof(*this);
+        auto cp = checkpoint.data();
+        // GJGameState owns many more heap containers than the bindings expose
+        // individually. Keep the conservative estimate used by the original
+        // snapshot implementation so trigger-heavy levels stay within budget.
+        auto const counted =
+            sizeof(CheckpointObject) + 2 * sizeof(PlayerCheckpoint)
+            + cp->m_vectorSavedObjectStateRef.capacity() * sizeof(SavedObjectStateRef)
+            + cp->m_vectorActiveSaveObjectState.capacity() * sizeof(SavedActiveObjectState)
+            + cp->m_vectorSpecialSaveObjectState.capacity() * sizeof(SavedSpecialObjectState)
+            + cp->m_gameState.m_gameObjectPhysics.size() * (sizeof(GameObjectPhysics) + 64)
+            + cp->m_gameState.m_activatedObjectIDs.size() * 64;
+        return sizeof(*this) + counted * 4 + 64 * 1024;
     }
 };
 
@@ -503,13 +541,106 @@ void GameSession::beforePhysicsTick(float dt, bool half, bool last) {
 }
 
 std::shared_ptr<Snapshot> GameSession::capture() {
-    m_error = "Native practice snapshots are disabled. Use normal prefix replay.";
-    return {};
+    if (!ready() || m_dead || m_complete) return {};
+    Context context(*this);
+    LocalPool pool;
+    auto cp = m_layer->createCheckpoint();
+    if (!cp) return {};
+    auto snapshot = std::make_shared<GameSnapshot>();
+    snapshot->checkpoint = cp;
+    snapshot->owner = this;
+    snapshot->observation = observe();
+    snapshot->tick = m_tick;
+    snapshot->held = m_held;
+    snapshot->seed = m_layer->m_randomSeed;
+    snapshot->replaySeed = m_layer->m_replayRandSeed;
+    snapshot->extraDelta = m_layer->m_extraDelta;
+    snapshot->currentStep = m_layer->m_currentStep;
+    snapshot->buttons1 = m_layer->m_player1->m_holdingButtons;
+    if (m_layer->m_player2) snapshot->buttons2 = m_layer->m_player2->m_holdingButtons;
+    return snapshot;
 }
 
-bool GameSession::restore(std::shared_ptr<Snapshot> const&) {
-    m_error = "Native practice snapshots are disabled. Use normal prefix replay.";
-    return false;
+bool GameSession::restore(std::shared_ptr<Snapshot> const& base) {
+    auto snapshot = std::dynamic_pointer_cast<GameSnapshot>(base);
+    if (!ready() || !snapshot || snapshot->owner != this || !snapshot->checkpoint) return false;
+    m_error.clear();
+    Context context(*this);
+    LocalPool pool;
+    m_layer->m_isSilent = !m_presenting;
+    m_layer->m_skipAudioStep = !m_presenting;
+    releaseInputs();
+    m_layer->removeAllCheckpoints();
+    // Practice mode is scoped to the native checkpoint load and delayed start.
+    // Simulation always resumes with the same normal-mode flags as reset().
+    m_layer->m_isPracticeMode = true;
+    m_layer->m_isTestMode = true;
+    m_layer->storeCheckpoint(snapshot->checkpoint);
+    m_allowReset = true;
+    struct ResetGuard {
+        bool& allowed;
+        ~ResetGuard() { allowed = false; }
+    } guard{m_allowReset};
+    const bool seeded = withNativeResetSeed(m_layer, snapshot->seed, [this] {
+        m_layer->resetLevel();
+    });
+    m_layer->unscheduleUpdate();
+    m_layer->m_useReplay = false;
+    m_layer->m_recordInputs = false;
+    m_layer->m_queuedButtons.clear();
+    if (!seeded) {
+        m_layer->m_isPracticeMode = false;
+        m_layer->m_isTestMode = false;
+        m_error = "The native checkpoint reset did not reproduce the captured seed.";
+        return false;
+    }
+    m_layer->m_randomSeed = snapshot->seed;
+    m_layer->m_replayRandSeed = snapshot->replaySeed;
+    m_layer->m_extraDelta = snapshot->extraDelta;
+    m_layer->m_currentStep = snapshot->currentStep;
+    m_layer->m_resumeTimer = 0;
+    // Match the full-reset lifecycle: native loading can defer startGame, and
+    // those startup updates must not be mistaken for simulation steps.
+    for (int pump = 0; pump < 120 &&
+         (!m_layer->m_started || m_layer->m_playerDied); ++pump) {
+        m_layer->unscheduleUpdate();
+        m_scheduler->update(TickSeconds);
+        disableNodeInput(m_host);
+    }
+    m_layer->m_isPracticeMode = false;
+    m_layer->m_isTestMode = false;
+    if (!m_layer->m_started || m_layer->m_playerDied) {
+        m_error = "The checkpoint simulation did not finish starting in normal mode.";
+        return false;
+    }
+    m_layer->unscheduleUpdate();
+    clearTerminal();
+    // Reassert clock and RNG state after any delayed native start callbacks.
+    m_layer->m_randomSeed = snapshot->seed;
+    m_layer->m_replayRandSeed = snapshot->replaySeed;
+    m_layer->m_extraDelta = snapshot->extraDelta;
+    m_layer->m_currentStep = snapshot->currentStep;
+    m_layer->m_resumeTimer = 0;
+    m_layer->m_queuedButtons.clear();
+    m_layer->m_player1->m_holdingButtons = snapshot->buttons1;
+    if (m_layer->m_player2) m_layer->m_player2->m_holdingButtons = snapshot->buttons2;
+    m_held = snapshot->held;
+    m_tick = snapshot->tick;
+    disableNodeInput(m_host);
+    disableInput();
+    auto now = observe();
+    bool mismatch = std::abs(now.x - snapshot->observation.x) > .05 ||
+        std::abs(now.y - snapshot->observation.y) > .05;
+    if (snapshot->observation.dual) {
+        mismatch = mismatch || !now.dual ||
+            std::abs(now.x2 - snapshot->observation.x2) > .05 ||
+            std::abs(now.y2 - snapshot->observation.y2) > .05;
+    }
+    if (mismatch) {
+        m_error = "This level cannot restore simulation checkpoints reliably.";
+        return false;
+    }
+    return true;
 }
 
 void GameSession::onDeath(PlayerObject* player, GameObject* object) {

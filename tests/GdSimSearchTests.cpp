@@ -6,6 +6,8 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <fstream>
+#include <sstream>
 
 namespace {
 using namespace pilot;
@@ -19,6 +21,16 @@ using namespace pilot;
 
 class GdSim final : public Simulator {
 public:
+    struct Saved final : Snapshot {
+        explicit Saved(Level const& source) : levelCopy(source) {
+            for (auto& player : levelCopy.gameStates) player.level = &levelCopy;
+        }
+        std::size_t retainedBytes() const noexcept override {
+            return sizeof(*this) + levelCopy.gameStates.capacity() * sizeof(Player);
+        }
+        Level levelCopy;
+    };
+
     explicit GdSim(std::string level) : levelString(std::move(level)) { reset(); }
     bool ready() const override { return true; }
     bool reset() override {
@@ -47,8 +59,14 @@ public:
         }
         return result;
     }
-    std::shared_ptr<Snapshot> capture() override { return {}; }
-    bool restore(std::shared_ptr<Snapshot> const&) override { return false; }
+    std::shared_ptr<Snapshot> capture() override { return std::make_shared<Saved>(*level); }
+    bool restore(std::shared_ptr<Snapshot> const& snapshot) override {
+        auto saved = std::dynamic_pointer_cast<Saved>(snapshot);
+        if (!saved) return false;
+        level = std::make_unique<Level>(saved->levelCopy);
+        for (auto& player : level->gameStates) player.level = level.get();
+        return true;
+    }
     Observation step(std::uint8_t mask) override {
         level->runFrame((mask & 1) != 0);
         return observe();
@@ -64,14 +82,17 @@ struct Result {
     Route route;
 };
 
-Result runCase(std::string const& levelString) {
+Result runCase(std::string const& levelString,
+               std::uint32_t maxRunTicks = 2000,
+               std::uint64_t maxSimTicks = 1'000'000,
+               std::chrono::milliseconds maxWallTime = std::chrono::milliseconds(30'000)) {
     GdSim sim(levelString);
     SearchSettings settings;
     settings.prefixReplay = true;
     settings.repairWarmStart = true;
-    settings.maxRunTicks = 2000;
-    settings.maxSimTicks = 1'000'000;
-    settings.maxWallTime = std::chrono::milliseconds(30'000);
+    settings.maxRunTicks = maxRunTicks;
+    settings.maxSimTicks = maxSimTicks;
+    settings.maxWallTime = maxWallTime;
     Search search(sim, settings);
     for (int i = 0; i < 100'000 && (search.status() == SearchStatus::Running ||
          search.status() == SearchStatus::Validating); ++i) {
@@ -106,5 +127,18 @@ int main() {
     CHECK(!ship.route.empty());
     std::cout << "Physical straight-fly corridor: explored " << ship.stats.explored
               << ", ticks " << ship.stats.simulatedTicks << '\n';
+
+    std::ifstream input(PILOT_SOURCE_DIR "/tests/data/stereo-madness.gmd", std::ios::binary);
+    CHECK(input.good());
+    std::stringstream buffer;
+    buffer << input.rdbuf();
+    auto stereo = runCase(buffer.str(), 30000, 5'000'000, std::chrono::milliseconds(120'000));
+    CHECK(stereo.status == SearchStatus::Solved);
+    CHECK(stereo.stats.bestProgress == 100.0f);
+    CHECK(stereo.stats.explored <= 2500);
+    CHECK(stereo.stats.simulatedTicks <= 5'000'000);
+    CHECK(!stereo.route.empty());
+    std::cout << "Full Stereo Madness: explored " << stereo.stats.explored
+              << ", ticks " << stereo.stats.simulatedTicks << '\n';
     std::cout << "All Route Pilot gd-sim search tests passed\n";
 }

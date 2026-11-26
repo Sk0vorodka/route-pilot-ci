@@ -69,7 +69,8 @@ struct SearchSettings {
     bool prefixReplay = false; // Reconstruct branches from reset; no snapshots.
     bool deathGuidance = true; // Prioritize surviving siblings near a failed branch.
     bool repairWarmStart = false; // Try local press/release repairs around each new death first.
-    std::size_t maxRepairAttempts = 256; // Bounded warm-start; beam search remains the fallback.
+    bool hillClimb = true; // Snapshot-assisted stochastic fallback for long routes.
+    std::size_t maxRepairAttempts = 4096; // Total attempts; queued candidates are capped separately.
     std::vector<std::uint32_t> actionTicks = {1, 2, 4, 8, 16, 32};
     std::size_t beamWidth = 12; // Retained states per progress bucket.
     std::size_t progressBuckets = 16; // Equal bands across [0, 100].
@@ -93,6 +94,10 @@ struct SearchStats {
     std::size_t peakSnapshots = 0;
     std::size_t memoryBytes = 0;
     std::size_t peakMemoryBytes = 0;
+    std::uint32_t repairBestTick = 0;
+    std::size_t repairAttempts = 0;
+    std::size_t repairQueueSize = 0;
+    bool repairActive = false;
 };
 
 // Drive on the simulator's owning thread. It must outlive Search and must not

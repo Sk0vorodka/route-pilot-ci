@@ -15,7 +15,7 @@ def check(path):
             assert not Path(name).is_absolute() and ".." not in Path(name).parts, "Unsafe member path"
         metadata = json.loads(package.read("mod.json"))
         assert metadata["id"] == "artem.route_pilot", "Unexpected mod ID"
-        assert metadata["geode"] == "6.0.0-beta.1", "Unexpected Geode target"
+        assert metadata["geode"] == "6.0.0", "Unexpected Geode target"
         assert metadata["gd"]["win"] == "2.2091", "Unexpected GD target"
         binaries = [name for name in names if name.lower().endswith((".dll", ".so"))]
         assert len(binaries) == 1, "Expected exactly one mod binary"
@@ -31,7 +31,7 @@ def check(path):
             assert not any(part in name.lower() for part in [".env", "token", "credential", "github_cli", "private/"]), "Unexpected private file"
             data = package.read(name)
             assert b"CCIPAT_" not in data, "Credential marker in archive"
-        print(f"PASS: {metadata['id']} {metadata['version']}, Windows x64 / Android arm64, Geode 6 beta.1")
+        print(f"PASS: {metadata['id']} {metadata['version']}, Windows x64 / Android arm64, Geode 6.0.0")
         print(f"Binary: {binaries[0]}, {len(binary):,} bytes")
     print(f"SHA256: {hashlib.sha256(Path(path).read_bytes()).hexdigest()}")
 

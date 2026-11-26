@@ -737,6 +737,41 @@ void deathGuidedLookahead() {
     }
 }
 
+void repairStagnationAndFanoutBounds() {
+    Toy stationary{[](World& world, std::uint8_t) {
+        world.observation.progress = 0;
+        world.observation.x = 0;
+    }};
+    SearchSettings settings;
+    settings.prefixReplay = true;
+    settings.repairWarmStart = true;
+    settings.platformer = true;
+    settings.twoPlayer = true;
+    settings.maxRepairAttempts = 0;
+    settings.maxRunTicks = 1000;
+    settings.maxSimTicks = 1000;
+    Search stalled(stationary, settings);
+    for (int i = 0; i < 400 && stationary.resets < 2; ++i) stalled.pump(std::size_t{1});
+    std::cout << "Stationary repair: resets " << stationary.resets << ", ticks " << stationary.ticks
+              << ", status " << static_cast<int>(stalled.status()) << '\n';
+    CHECK(stationary.resets >= 2);
+    CHECK(stationary.ticks <= 241);
+
+    Toy fatal{[](World& world, std::uint8_t) { world.observation.alive = false; }};
+    settings.maxRepairAttempts = 4;
+    settings.maxRunTicks = 100;
+    Search bounded(fatal, settings);
+    for (int i = 0; i < 200 && fatal.resets < 6; ++i) bounded.pump(std::size_t{1});
+    std::cout << "Dual repair fan-out: resets " << fatal.resets << ", ticks " << fatal.ticks
+              << ", explored " << bounded.stats().explored << '\n';
+    CHECK(fatal.resets >= 6); // Initial + four repairs + the ordinary beam reset.
+    CHECK(fatal.ticks <= 6);
+    CHECK(bounded.stats().explored <= 5);
+    CHECK(bounded.stats().peakMemoryBytes <= settings.maxMemoryBytes);
+    bounded.cancel();
+    CHECK(bounded.stats().memoryBytes == 0);
+}
+
 void nondeterministicPrefixFailures() {
     SearchSettings settings;
     settings.prefixReplay = true;
@@ -799,6 +834,7 @@ int main() {
     prefixReplayAndBudgets();
     emptyCourseNeedsNoInput();
     deathGuidedLookahead();
+    repairStagnationAndFanoutBounds();
     nondeterministicPrefixFailures();
     std::cout << "All Route Pilot search tests passed\n";
 }

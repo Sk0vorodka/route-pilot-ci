@@ -19,7 +19,7 @@ if (!(Test-Path "$tools/android-ndk-r28/build/cmake/android.toolchain.cmake")) {
 
 $env:PATH = "$tools/llvm-21.1.8/bin;$tools/geode-cli-4.0.2;$tools/cmake-3.31.6-windows-x86_64/bin;$tools/ninja;$env:PATH"
 $env:CPM_SOURCE_CACHE = "$tools/cpm"
-$env:GEODE_SDK = "$tools/geode-sdk-beta1"
+$env:GEODE_SDK = "$tools/geode-sdk-6.0.0"
 $env:GEODE_BINDINGS_REPO_PATH = "$tools/bindings-78d5bb4"
 # The host codegen build links against the Windows SDK, so the VS dev shell
 # environment (LIB/INCLUDE) is required even though the compiler is clang-cl.
@@ -40,15 +40,15 @@ New-Item -ItemType Directory -Force "$repo/build-android/bindings/codegen" | Out
 Copy-Item "$tools/codegen-host-build/Codegen.exe" "$repo/build-android/bindings/codegen/Codegen.exe" -Force
 (Get-Item "$repo/build-android/bindings/codegen/Codegen.exe").LastWriteTime = Get-Date
 
-$androidZip = "$tools/geode-android64.zip"
+$androidZip = "$tools/geode-6.0.0-android64.zip"
 if (!(Test-Path "$env:GEODE_SDK/bin/6.0.0/Geode.android64.so")) {
     if (!(Test-Path $androidZip)) {
         & curl.exe -fSL --retry 3 --connect-timeout 30 --max-time 300 `
-            'https://github.com/geode-sdk/geode/releases/download/v6.0.0-beta.1/geode-v6.0.0-beta.1-android64.zip' -o $androidZip
+            'https://github.com/geode-sdk/geode/releases/download/v6.0.0/geode-v6.0.0-android64.zip' -o $androidZip
         Check-Exit 'Geode android64 zip download'
     }
-    Expand-Archive $androidZip "$tools/geode-android64" -Force
-    $so = Get-ChildItem "$tools/geode-android64" -Recurse -Filter '*.so' | Select-Object -First 1
+    Expand-Archive $androidZip "$tools/geode-android64-6.0.0" -Force
+    $so = Get-ChildItem "$tools/geode-android64-6.0.0" -Recurse -Filter '*.so' | Select-Object -First 1
     if (!$so) { throw 'The android64 release did not contain a .so loader' }
     New-Item -ItemType Directory -Force "$env:GEODE_SDK/bin/6.0.0" | Out-Null
     Copy-Item $so.FullName "$env:GEODE_SDK/bin/6.0.0/Geode.android64.so" -Force

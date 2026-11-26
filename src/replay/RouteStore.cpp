@@ -29,7 +29,7 @@ std::string levelFingerprint(GJGameLevel* level) {
         hash ^= 0xff;
         hash *= 1099511628211ull;
     };
-    add("GD2.2091/Geode6.0.0-beta.1/RoutePilot2/240");
+    add("GD2.2091/Geode6.0.0/RoutePilot2/240");
     add(NativeRoutePolicy);
     // Input-step settings change the native physics and input timing, so a
     // route is only valid for the settings it was studied with.

@@ -55,6 +55,7 @@ public:
 
 private:
     class Context;
+    class GameSnapshot;
     geode::Ref<GJGameLevel> m_level;
     geode::Ref<PlayLayer> m_layer;
     geode::Ref<cocos2d::CCScheduler> m_scheduler;

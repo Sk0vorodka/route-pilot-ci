@@ -8,8 +8,10 @@
 #include <memory_resource>
 #include <new>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <utility>
+#include <unordered_set>
 
 namespace pilot {
 namespace {
@@ -133,8 +135,25 @@ public:
             }
         }
         if (settings_.repairWarmStart && status_ == SearchStatus::Running) {
-            repairCandidate_ = {};
-            phase_ = Phase::RepairReset;
+            // Reserve a conservative upper bound for queue, attempted routes,
+            // tails and temporary frames. The queue itself is capped as well.
+            if (settings_.maxRepairAttempts > 4096) {
+                finish(SearchStatus::BudgetExceeded);
+            } else {
+                constexpr std::size_t maxPrefix = 8192;
+                const auto queued = std::min<std::size_t>(settings_.maxRepairAttempts, 512);
+                const auto reserve = 3 * queued *
+                    (sizeof(Route) + maxPrefix * sizeof(Action)) + 3 * maxPrefix;
+                if (!memory_.fits(reserve)) {
+                    finish(SearchStatus::BudgetExceeded);
+                } else {
+                    repairReservedBytes_ = reserve;
+                    memory_.add(repairReservedBytes_);
+                    repairCandidate_ = {};
+                    stats_.repairActive = true;
+                    phase_ = Phase::RepairReset;
+                }
+            }
         }
     }
 
@@ -200,6 +219,7 @@ private:
     };
 
     enum class Phase { RepairReset, RepairObserve, RepairStep,
+                       HillReset, HillRestore, HillStep, HillRebuildReset, HillRebuildStep,
                        Ready, Reset, Observe, Root, Select, Restore, PrefixBuild,
                        PrefixReset, PrefixObserve, PrefixStep, Step, Retain,
                        ReplayReset, ReplayObserve, ReplayStep };
@@ -218,6 +238,9 @@ private:
             updateProgress();
             repairFlightAnchorY_ = static_cast<float>(last_.y);
             repairLastMode_ = last_.mode;
+            repairAttemptBestProgress_ = percent(last_.progress);
+            repairAttemptBestX_ = last_.x;
+            repairStagnationTicks_ = 0;
             if (last_.complete) {
                 solveRepair({});
             } else if (!last_.alive) {
@@ -228,6 +251,28 @@ private:
             break;
         case Phase::RepairStep:
             repairStep();
+            break;
+        case Phase::HillReset:
+            hillReset();
+            break;
+        case Phase::HillRestore:
+            hillRestore();
+            break;
+        case Phase::HillStep:
+            hillStep();
+            break;
+        case Phase::HillRebuildReset:
+            if (!sim_.reset()) {
+                disableHill();
+            } else {
+                hillReplayIndex_ = 0;
+                hillReplayOffset_ = 0;
+                hillReplayTick_ = 0;
+                phase_ = Phase::HillRebuildStep;
+            }
+            break;
+        case Phase::HillRebuildStep:
+            hillRebuildStep();
             break;
         case Phase::Ready:
             if (!sim_.ready()) {
@@ -358,6 +403,17 @@ private:
         }
     }
 
+    static std::uint64_t repairHash(Route const& route) {
+        std::uint64_t hash = 14695981039346656037ull;
+        for (auto const& action : route) {
+            hash ^= action.mask;
+            hash *= 1099511628211ull;
+            hash ^= action.ticks;
+            hash *= 1099511628211ull;
+        }
+        return hash;
+    }
+
     Route repairHistory(std::uint32_t ticks) const {
         Route history;
         auto remaining = ticks;
@@ -405,9 +461,40 @@ private:
         verified_ = true;
     }
 
+    void generateMultiRepairs() {
+        // Single-window repairs cannot always establish the right state for a
+        // later obstacle. Try a bounded deterministic set of 2-4 span changes.
+        std::mt19937 rng(static_cast<std::uint32_t>(repairBestTick_ * 0x9e3779b9u +
+            repairMultiRound_ * 0x85ebca6bu));
+        const std::array<std::uint32_t, 8> durations{1, 2, 4, 8, 16, 32, 64, 128};
+        for (std::size_t candidate = 0; candidate < 256 &&
+             repairQueue_.size() < std::min<std::size_t>(settings_.maxRepairAttempts, 512); ++candidate) {
+            auto frames = repairFrames_;
+            const auto changes = 2 + candidate % 3;
+            for (std::size_t change = 0; change < changes; ++change) {
+                const bool nearDeath = (rng() % 100) < 70;
+                const auto window = std::min<std::uint32_t>(repairBestTick_, 512);
+                const auto start = nearDeath && repairBestTick_ > window
+                    ? repairBestTick_ - window + (rng() % window)
+                    : rng() % repairBestTick_;
+                const auto duration = durations[rng() % durations.size()];
+                const auto end = std::min<std::uint32_t>(repairBestTick_, start + duration);
+                const auto mask = masks_[rng() % maskCount_];
+                std::fill(frames.begin() + start, frames.begin() + end, mask);
+            }
+            enqueueRepair(compress(frames));
+        }
+    }
+
     void beginNextRepair() {
+        if (repairQueueIndex_ == repairQueue_.size() && repairBestTick_ &&
+            repairBestTick_ <= 8192 && repairMultiRound_ < 2 &&
+            repairAttempts_ < settings_.maxRepairAttempts) {
+            ++repairMultiRound_;
+            generateMultiRepairs();
+        }
         if (repairQueueIndex_ == repairQueue_.size() ||
-            repairAttempts_ >= settings_.maxRepairAttempts || repairBestTick_ > 4096) {
+            repairAttempts_ >= settings_.maxRepairAttempts || repairBestTick_ > 8192) {
             // The bounded local strategy did not solve this level. Leave its
             // temporary routes behind and continue with the ordinary beam.
             repairQueue_.clear();
@@ -415,27 +502,37 @@ private:
             repairCandidate_.clear();
             repairTail_.clear();
             repairFrames_.clear();
-            phase_ = Phase::Ready;
+            releaseRepairReservation();
+            stats_.repairActive = false;
+            stats_.repairQueueSize = 0;
+            phase_ = settings_.hillClimb && !hillDisabled_ ? Phase::HillReset : Phase::Ready;
             return;
         }
         repairCandidate_ = std::move(repairQueue_[repairQueueIndex_++]);
         repairTail_.clear();
-        repairAttempted_.push_back(repairCandidate_);
+        repairAttempted_.insert(repairHash(repairCandidate_));
         ++repairAttempts_;
         ++stats_.explored;
+        stats_.repairAttempts = repairAttempts_;
+        stats_.repairQueueSize = repairQueue_.size() - repairQueueIndex_;
         repairIndex_ = 0;
         repairOffset_ = 0;
         repairTick_ = 0;
+        repairStagnationTicks_ = 0;
+        repairAttemptBestProgress_ = -1.f;
+        repairAttemptBestX_ = -std::numeric_limits<double>::infinity();
         phase_ = Phase::RepairReset;
     }
 
     void enqueueRepair(Route candidate) {
+        if (repairQueue_.size() >= std::min<std::size_t>(settings_.maxRepairAttempts, 512)) return;
         if (candidate.empty() || candidate == repairCandidate_ ||
-            std::find(repairAttempted_.begin(), repairAttempted_.end(), candidate) != repairAttempted_.end() ||
+            repairAttempted_.contains(repairHash(candidate)) ||
             std::find(repairQueue_.begin() + repairQueueIndex_, repairQueue_.end(), candidate) != repairQueue_.end()) {
             return;
         }
         repairQueue_.push_back(std::move(candidate));
+        stats_.repairQueueSize = repairQueue_.size() - repairQueueIndex_;
     }
 
     void generateRepairs() {
@@ -475,15 +572,31 @@ private:
         if (improved) {
             repairBestProgress_ = score;
             repairBestTick_ = repairTick_;
+            repairMultiRound_ = 0;
+            stats_.repairBestTick = repairBestTick_;
             repairFrames_ = flatten(history);
+            std::vector<Route> alternatives;
+            for (auto i = repairQueueIndex_; i < repairQueue_.size(); ++i) {
+                alternatives.push_back(std::move(repairQueue_[i]));
+            }
             repairQueue_.clear();
             repairQueueIndex_ = 0;
-            if (repairBestTick_ <= 4096) generateRepairs();
+            stats_.repairQueueSize = 0;
+            if (repairBestTick_ <= 8192) {
+                generateRepairs();
+                // Preserve earlier alternatives for backtracking instead of
+                // committing to the newest improved prefix unconditionally.
+                for (auto& alternative : alternatives) enqueueRepair(std::move(alternative));
+            }
         }
         beginNextRepair();
     }
 
     std::uint8_t repairContinuationMask() const {
+        if (settings_.platformer) {
+            // Keep P2's current controls while moving P1 toward the usual goal.
+            return static_cast<std::uint8_t>((last_.heldMask & 56) | 4);
+        }
         if (last_.mode != 1) return 0;
         // Ship needs active altitude control, not a default release after every
         // repaired prefix. Enter a broad middle band, then damp vertical speed
@@ -522,8 +635,235 @@ private:
             repairOffset_ = 0;
         }
         updateProgress();
+        const auto attemptProgress = percent(last_.progress);
+        if (attemptProgress > repairAttemptBestProgress_ + .0001f ||
+            last_.x > repairAttemptBestX_ + .01) {
+            repairAttemptBestProgress_ = std::max(repairAttemptBestProgress_, attemptProgress);
+            repairAttemptBestX_ = std::max(repairAttemptBestX_, last_.x);
+            repairStagnationTicks_ = 0;
+        } else {
+            ++repairStagnationTicks_;
+        }
         if (last_.complete || !last_.alive || repairTick_ >= settings_.maxRunTicks) {
             finishRepairCandidate();
+        } else if (repairStagnationTicks_ >= 240) {
+            // A stationary mode must not consume the whole route budget before
+            // the ordinary beam gets a chance to reconstruct alternatives.
+            beginNextRepair();
+        }
+    }
+
+    void releaseHillSnapshot() {
+        if (!hillSnapshot_) return;
+        hillSnapshot_.reset();
+        memory_.remove(hillSnapshotBytes_);
+        hillSnapshotBytes_ = 0;
+        --stats_.liveSnapshots;
+    }
+
+    void disableHill() {
+        hillDisabled_ = true;
+        releaseHillSnapshot();
+        phase_ = Phase::Ready;
+    }
+
+    void captureHillSnapshot() {
+        releaseHillSnapshot();
+        auto snapshot = sim_.capture();
+        if (!snapshot) {
+            disableHill();
+            return;
+        }
+        const auto bytes = snapshot->retainedBytes();
+        if (!memory_.fits(bytes)) {
+            disableHill();
+            return;
+        }
+        hillSnapshot_ = std::move(snapshot);
+        hillSnapshotBytes_ = bytes;
+        memory_.add(bytes);
+        ++stats_.liveSnapshots;
+        stats_.peakSnapshots = std::max(stats_.peakSnapshots, stats_.liveSnapshots);
+        phase_ = Phase::HillRestore;
+    }
+
+    void hillReset() {
+        if (!sim_.reset()) {
+            disableHill();
+            return;
+        }
+        last_ = sim_.observe();
+        updateProgress();
+        if (last_.complete) {
+            beginReplay({}, 0, 0);
+        } else if (!last_.alive) {
+            disableHill();
+        } else {
+            hillBest_.clear();
+            hillBaseTick_ = 0;
+            captureHillSnapshot();
+        }
+    }
+
+    void generateHillCandidate() {
+        ++stats_.explored;
+        bool press = (last_.heldMask & 1) != 0;
+        hillInputs_.assign(1000, static_cast<std::uint8_t>(press ? 1 : 0));
+        std::array<std::size_t, 30> clicks{};
+        for (auto& click : clicks) click = hillRng_() % 1000;
+        std::sort(clicks.begin(), clicks.end());
+        for (auto position : clicks) {
+            std::fill(hillInputs_.begin() + position, hillInputs_.end(), press ? 1 : 0);
+            press = !press;
+        }
+        hillCandidateStep_ = 0;
+        phase_ = Phase::HillStep;
+    }
+
+    void hillRestore() {
+        if (!sim_.restore(hillSnapshot_)) {
+            disableHill();
+            return;
+        }
+        last_ = sim_.observe();
+        if (last_.complete) {
+            beginRouteValidation(hillBest_);
+        } else if (!last_.alive) {
+            disableHill();
+        } else {
+            generateHillCandidate();
+        }
+    }
+
+    void finishHillCandidate() {
+        ++hillCandidateIndex_;
+        if (hillCandidateIndex_ >= 300 ||
+            (hillCandidateIndex_ > 0 && hillWinnerSteps_ > 500 && hillFail_ < 1000)) {
+            finishHillIteration();
+        } else {
+            phase_ = Phase::HillRestore;
+        }
+    }
+
+    void hillStep() {
+        if (!canStep()) return;
+        if (hillCandidateStep_ >= hillInputs_.size() ||
+            hillBaseTick_ + hillCandidateStep_ >= settings_.maxRunTicks) {
+            finishHillCandidate();
+            return;
+        }
+        last_ = sim_.step(hillInputs_[hillCandidateStep_]);
+        ++hillCandidateStep_;
+        updateProgress();
+        const bool better = hillCandidateStep_ > hillWinnerSteps_ ||
+            (hillCandidateStep_ == hillWinnerSteps_ && percent(last_.progress) > hillWinnerProgress_);
+        if ((last_.alive || last_.complete) && better) {
+            hillWinnerSteps_ = hillCandidateStep_;
+            hillWinnerProgress_ = percent(last_.progress);
+            hillWinnerComplete_ = last_.complete;
+            hillWinner_.assign(hillInputs_.begin(), hillInputs_.begin() + hillCandidateStep_);
+        }
+        if (last_.complete || !last_.alive || hillCandidateStep_ >= hillInputs_.size() ||
+            hillBaseTick_ + hillCandidateStep_ >= settings_.maxRunTicks) {
+            finishHillCandidate();
+        }
+    }
+
+    static Route truncateHillRoute(Route const& route, std::size_t ticks) {
+        Route result;
+        for (auto const& action : route) {
+            if (!ticks) break;
+            const auto count = static_cast<std::uint32_t>(std::min<std::size_t>(action.ticks, ticks));
+            appendAction(result, action.mask, count);
+            ticks -= count;
+        }
+        return result;
+    }
+
+    void appendHillRoute(std::size_t ticks) {
+        for (auto mask : hillWinner_) {
+            if (!ticks) break;
+            appendAction(hillBest_, mask, 1);
+            --ticks;
+        }
+    }
+
+    void beginRouteValidation(Route route) {
+        route_ = std::move(route);
+        routeBytes_ = route_.capacity() * sizeof(Action);
+        if (!memory_.fits(routeBytes_)) {
+            finish(SearchStatus::BudgetExceeded);
+            return;
+        }
+        memory_.add(routeBytes_);
+        replayIndex_ = 0;
+        replayTicks_ = 0;
+        status_ = SearchStatus::Validating;
+        phase_ = Phase::ReplayReset;
+    }
+
+    void finishHillIteration() {
+        if (hillWinnerComplete_) {
+            appendHillRoute(hillWinner_.size());
+            beginRouteValidation(std::move(hillBest_));
+            return;
+        }
+        if (hillWinnerSteps_) {
+            const auto commit = hillWinnerSteps_ * 2 / 3;
+            appendHillRoute(commit);
+            hillBaseTick_ += commit;
+            hillTrueBest_ = std::max(hillTrueBest_, hillBaseTick_);
+            hillFail_ = 0;
+            hillNumAway_ = 1000;
+        } else {
+            const auto target = std::max<std::size_t>({
+                hillBaseTick_ > hillFail_ ? hillBaseTick_ - hillFail_ : 1,
+                hillTrueBest_ > hillNumAway_ ? hillTrueBest_ - hillNumAway_ : 1, 1});
+            hillBest_ = truncateHillRoute(hillBest_, target);
+            hillBaseTick_ = std::min(hillBaseTick_, target);
+            hillFail_ += 5;
+            if (hillFail_ > hillNumAway_ + 1000) {
+                hillNumAway_ += 1000;
+                hillFail_ = 1;
+                if (hillNumAway_ > 10000) {
+                    hillNumAway_ = 1000;
+                    hillTrueBest_ = 0;
+                    hillBest_.clear();
+                    hillBaseTick_ = 0;
+                }
+            } else if (hillFail_ > 100) {
+                hillFail_ += 50;
+            }
+        }
+        hillWinnerSteps_ = 0;
+        hillWinnerProgress_ = 0;
+        hillWinnerComplete_ = false;
+        hillWinner_.clear();
+        hillCandidateIndex_ = 0;
+        phase_ = Phase::HillRebuildReset;
+    }
+
+    void hillRebuildStep() {
+        if (!canStep()) return;
+        if (hillReplayIndex_ >= hillBest_.size() || hillReplayTick_ >= hillBaseTick_) {
+            last_ = sim_.observe();
+            if (!last_.alive) {
+                disableHill();
+            } else {
+                captureHillSnapshot();
+            }
+            return;
+        }
+        last_ = sim_.step(hillBest_[hillReplayIndex_].mask);
+        ++hillReplayTick_;
+        if (++hillReplayOffset_ == hillBest_[hillReplayIndex_].ticks) {
+            ++hillReplayIndex_;
+            hillReplayOffset_ = 0;
+        }
+        if (last_.complete) {
+            beginRouteValidation(std::move(hillBest_));
+        } else if (!last_.alive) {
+            disableHill();
         }
     }
 
@@ -943,7 +1283,17 @@ private:
         }
     }
 
+    void releaseRepairReservation() {
+        if (!repairReservedBytes_) return;
+        memory_.remove(repairReservedBytes_);
+        repairReservedBytes_ = 0;
+    }
+
     void clearWorking() {
+        releaseRepairReservation();
+        releaseHillSnapshot();
+        stats_.repairActive = false;
+        stats_.repairQueueSize = 0;
         if (working_) {
             for (auto& node : working_->frontier) {
                 dropSnapshot(node);
@@ -984,15 +1334,39 @@ private:
     Route repairCandidate_;
     Route repairTail_;
     std::vector<Route> repairQueue_;
-    std::vector<Route> repairAttempted_;
+    std::unordered_set<std::uint64_t> repairAttempted_;
     std::vector<std::uint8_t> repairFrames_;
+    std::size_t repairReservedBytes_ = 0;
     std::size_t repairIndex_ = 0;
     std::size_t repairQueueIndex_ = 0;
     std::size_t repairAttempts_ = 0;
+    std::uint32_t repairMultiRound_ = 0;
     std::uint32_t repairOffset_ = 0;
     std::uint32_t repairTick_ = 0;
     std::uint32_t repairBestTick_ = 0;
+    std::uint32_t repairStagnationTicks_ = 0;
     float repairBestProgress_ = -1.f;
+    float repairAttemptBestProgress_ = -1.f;
+    double repairAttemptBestX_ = -std::numeric_limits<double>::infinity();
+    Route hillBest_;
+    std::shared_ptr<Snapshot> hillSnapshot_;
+    std::size_t hillSnapshotBytes_ = 0;
+    std::vector<std::uint8_t> hillInputs_;
+    std::vector<std::uint8_t> hillWinner_;
+    std::size_t hillBaseTick_ = 0;
+    std::size_t hillCandidateStep_ = 0;
+    std::size_t hillCandidateIndex_ = 0;
+    std::size_t hillWinnerSteps_ = 0;
+    std::size_t hillTrueBest_ = 0;
+    std::size_t hillNumAway_ = 1000;
+    std::size_t hillReplayIndex_ = 0;
+    std::size_t hillReplayTick_ = 0;
+    std::uint32_t hillReplayOffset_ = 0;
+    std::uint32_t hillFail_ = 1;
+    std::mt19937 hillRng_{0x7152719u};
+    float hillWinnerProgress_ = 0;
+    bool hillWinnerComplete_ = false;
+    bool hillDisabled_ = false;
     float repairFlightAnchorY_ = 0.f;
     std::uint8_t repairLastMode_ = 0;
     std::uint64_t deathGeneration_ = 0;
