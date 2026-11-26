@@ -82,6 +82,26 @@ struct Result {
     Route route;
 };
 
+struct ReplayResult {
+    bool valid = false;
+    std::size_t activatedEffects = 0;
+};
+
+ReplayResult replay(std::string const& levelString, Route const& route) {
+    GdSim sim(levelString);
+    ReplayResult result;
+    auto observation = sim.observe();
+    for (auto const& action : route) {
+        for (std::uint32_t tick = 0; tick < action.ticks; ++tick) {
+            if (!observation.alive || observation.complete) return result;
+            observation = sim.step(action.mask);
+        }
+    }
+    result.valid = observation.alive && observation.complete;
+    result.activatedEffects = sim.level->gameStates.back().usedEffects.size();
+    return result;
+}
+
 Result runCase(std::string const& levelString,
                std::uint32_t maxRunTicks = 2000,
                std::uint64_t maxSimTicks = 1'000'000,
@@ -127,6 +147,32 @@ int main() {
     CHECK(!ship.route.empty());
     std::cout << "Physical straight-fly corridor: explored " << ship.stats.explored
               << ", ticks " << ship.stats.simulatedTicks << '\n';
+
+    const std::string modeCourse = "1,8,2,255,3,15;1,8,2,285,3,15;1,8,2,315,3,15;1,1,2,700,3,15;";
+    for (auto const& [name, mode] : {std::pair{"ball", 2}, {"UFO", 3}, {"wave", 4}}) {
+        auto result = runCase("kA2," + std::to_string(mode) + ",kA4,0;" + modeCourse);
+        CHECK(result.status == SearchStatus::Solved);
+        CHECK(result.stats.bestProgress == 100.0f);
+        CHECK(result.stats.explored <= 512);
+        CHECK(!result.route.empty());
+        CHECK(replay("kA2," + std::to_string(mode) + ",kA4,0;" + modeCourse, result.route).valid);
+        std::cout << "Physical " << name << " course: explored " << result.stats.explored
+                  << ", ticks " << result.stats.simulatedTicks << '\n';
+    }
+
+    const std::string orbCourse = settings + "1,36,2,180,3,15;1,1,2,225,3,15;1,1,2,225,3,45;1,1,2,600,3,15;";
+    auto orb = runCase(orbCourse);
+    CHECK(orb.status == SearchStatus::Solved);
+    CHECK(replay(orbCourse, orb.route).activatedEffects > 0);
+    std::cout << "Physical orb course: explored " << orb.stats.explored
+              << ", ticks " << orb.stats.simulatedTicks << '\n';
+
+    const std::string padCourse = settings + "1,35,2,180,3,15;1,1,2,225,3,15;1,1,2,225,3,45;1,1,2,600,3,15;";
+    auto pad = runCase(padCourse);
+    CHECK(pad.status == SearchStatus::Solved);
+    CHECK(replay(padCourse, pad.route).activatedEffects > 0);
+    std::cout << "Physical pad course: explored " << pad.stats.explored
+              << ", ticks " << pad.stats.simulatedTicks << '\n';
 
     std::ifstream input(PILOT_SOURCE_DIR "/tests/data/stereo-madness.gmd", std::ios::binary);
     CHECK(input.good());

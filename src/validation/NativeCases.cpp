@@ -1,0 +1,79 @@
+#include "NativeCases.hpp"
+
+namespace pilot {
+namespace {
+std::string settings(int mode, bool gravity = false, bool mini = false,
+                     bool dual = false, bool independent = false, bool platformer = false) {
+    std::string result = "kS1,40,kS2,62,kS3,255,kA1,0,kA2," + std::to_string(mode) + ",kA4,0";
+    if (gravity) result += ",kA11,1";
+    if (mini) result += ",kA3,1";
+    if (dual) result += ",kA8,1";
+    if (independent) result += ",kA10,1";
+    if (platformer) result += ",kA22,1";
+    return result + ";";
+}
+
+std::string object(int id, float x, float y) {
+    return "1," + std::to_string(id) + ",2," + std::to_string(x) + ",3," + std::to_string(y) + ";";
+}
+
+std::string course(std::string const& extra = {}) {
+    return extra + object(1, 900, 105);
+}
+
+std::string wall() { return object(1, 300, 105) + object(1, 300, 135); }
+std::string spikes() { return object(8, 450, 105) + object(8, 480, 105) + object(8, 510, 105); }
+std::string shipCorridor() {
+    return object(8, 300, 105) + object(8, 450, 285) + object(8, 600, 105) + object(8, 750, 285);
+}
+
+NativeCase make(std::string name, std::string level, int mode,
+                bool platformer = false, bool twoPlayer = false) {
+    return {std::move(name), std::move(level), mode, platformer, twoPlayer, true, 3000, 300000, 15000};
+}
+} // namespace
+
+std::vector<NativeCase> const& nativeCases() {
+    static const std::vector<NativeCase> cases = {
+        make("cube-empty", settings(1) + course(), 0),
+        make("cube-wall", settings(1) + course(wall()), 0),
+        make("cube-triple-spike", settings(1) + course(spikes()), 0),
+        make("ship-straight-fly", settings(2) + course(shipCorridor()), 1),
+        make("ball-gravity", settings(3) + course(spikes()), 2),
+        make("ufo-timing", settings(4) + course(shipCorridor()), 3),
+        make("wave-corridor", settings(5) + course(shipCorridor()), 4),
+        make("robot-wall", settings(6) + course(wall()), 5),
+        make("spider-wall", settings(7) + course(wall()), 6),
+        make("swing-wall", settings(8) + course(wall()), 7),
+        make("yellow-orb", settings(1) + course(object(36, 240, 105) + wall()), 0),
+        make("blue-orb", settings(1) + course(object(84, 240, 105) + wall()), 0),
+        make("pink-orb", settings(1) + course(object(141, 240, 105) + wall()), 0),
+        make("green-orb", settings(1) + course(object(1022, 240, 105) + wall()), 0),
+        make("black-orb", settings(1) + course(object(1330, 240, 105) + wall()), 0),
+        make("red-orb", settings(1) + course(object(1333, 240, 105) + wall()), 0),
+        make("yellow-pad", settings(1) + course(object(35, 240, 105) + wall()), 0),
+        make("blue-pad", settings(1) + course(object(67, 240, 105) + wall()), 0),
+        make("pink-pad", settings(1) + course(object(140, 240, 105) + wall()), 0),
+        make("gravity-portal", settings(1) + course(object(11, 240, 105) + object(8, 450, 285)), 0),
+        make("mini-portal", settings(1) + course(object(101, 240, 105) + wall()), 0),
+        make("speed-portal", settings(1) + course(object(202, 240, 105) + spikes()), 0),
+        make("shared-dual", settings(1, false, false, true) + course(spikes()), 0),
+        make("independent-dual", settings(1, false, false, true, true) + course(spikes()), 0, false, true),
+        make("platformer-wall", settings(1, false, false, false, false, true) + course(wall()), 0, true),
+        [] {
+            NativeCase negative = make("unsolvable-wall", settings(1) + course([] {
+                std::string objects;
+                for (int i = 0; i < 12; ++i) objects += object(1, 300, 105 + i * 30);
+                return objects;
+            }()), 0);
+            negative.expectSolution = false;
+            negative.maxRunTicks = 800;
+            negative.maxSimTicks = 20000;
+            negative.maxWallMs = 2000;
+            return negative;
+        }(),
+    };
+    return cases;
+}
+
+} // namespace pilot

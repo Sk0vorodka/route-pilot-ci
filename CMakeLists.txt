@@ -28,6 +28,9 @@ if(BUILD_TESTING OR PILOT_TESTS_ONLY)
     target_link_libraries(pilot-gd-search-tests PRIVATE pilot-search pilot-gd-sim)
     target_compile_definitions(pilot-gd-search-tests PRIVATE PILOT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     add_test(NAME pilot-gd-search COMMAND pilot-gd-search-tests)
+    add_executable(pilot-gd-physics-tests tests/GdSimPhysicsTests.cpp)
+    target_link_libraries(pilot-gd-physics-tests PRIVATE pilot-search pilot-gd-sim)
+    add_test(NAME pilot-gd-physics COMMAND pilot-gd-physics-tests)
 endif()
 
 if(PILOT_TESTS_ONLY)
@@ -51,6 +54,8 @@ add_library(RoutePilot SHARED
     src/replay/RouteStore.cpp
     src/replay/ReplayLayer.cpp
     src/ui/SolverPopup.cpp
+    src/validation/NativeCases.cpp
+    src/validation/SelfTestPopup.cpp
 )
 target_compile_features(RoutePilot PRIVATE cxx_std_23)
 target_include_directories(RoutePilot PRIVATE src)

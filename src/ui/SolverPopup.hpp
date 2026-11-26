@@ -51,6 +51,7 @@ private:
     void stopSearch();
     void onRetry(cocos2d::CCObject*);
     void onPlay(cocos2d::CCObject*);
+    void onSelfTest(cocos2d::CCObject*);
 
     geode::Ref<GJGameLevel> m_level;
     std::shared_ptr<GameSession> m_session;

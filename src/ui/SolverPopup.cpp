@@ -1,4 +1,5 @@
 #include "ui/SolverPopup.hpp"
+#include "validation/SelfTestPopup.hpp"
 
 #include "game/GameSession.hpp"
 #include "game/Autopilot.hpp"
@@ -150,6 +151,18 @@ bool SolverPopup::init(GJGameLevel* level) {
     m_play = addButton(m_buttonMenu, "Play", "route-pilot-play", "GJ_button_01.png", 272.f,
                        this, menu_selector(SolverPopup::onPlay));
     if (!cancel || !m_retry || !m_play) return false;
+
+    if (auto sprite = ButtonSprite::create(
+            "Self Test", 84, 0, .45f, true, "bigFont.fnt", "GJ_button_04.png", 24.f)) {
+        auto button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(SolverPopup::onSelfTest));
+        auto menu = CCMenu::create();
+        if (button && menu) {
+            button->setPosition({0.f, 0.f});
+            menu->setPosition({285.f, 180.f});
+            menu->addChild(button);
+            m_mainLayer->addChild(menu, 2);
+        }
+    }
 
     beginAttempt(true);
     return true;
@@ -548,6 +561,13 @@ void SolverPopup::onPlay(CCObject* sender) {
         if (!pilot::launchPreparedRoute(nullptr)) {
             FLAlertLayer::create("Route Pilot", "The level page is no longer ready to play.", "OK")->show();
         }
+    });
+}
+
+void SolverPopup::onSelfTest(CCObject* sender) {
+    onClose(sender);
+    queueInMainThread([] {
+        if (auto popup = SelfTestPopup::create()) popup->show();
     });
 }
 

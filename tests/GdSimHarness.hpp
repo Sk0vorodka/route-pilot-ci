@@ -25,6 +25,16 @@ using namespace pilot;
 
 class GdSim final : public Simulator {
 public:
+    struct Saved final : Snapshot {
+        explicit Saved(Level const& source) : levelCopy(source) {
+            for (auto& player : levelCopy.gameStates) player.level = &levelCopy;
+        }
+        std::size_t retainedBytes() const noexcept override {
+            return sizeof(*this) + levelCopy.gameStates.capacity() * sizeof(Player);
+        }
+        Level levelCopy;
+    };
+
     explicit GdSim(std::string level) : levelString(std::move(level)) { reset(); }
     bool ready() const override { return true; }
     bool reset() override {
@@ -53,8 +63,14 @@ public:
         }
         return result;
     }
-    std::shared_ptr<Snapshot> capture() override { return {}; }
-    bool restore(std::shared_ptr<Snapshot> const&) override { return false; }
+    std::shared_ptr<Snapshot> capture() override { return std::make_shared<Saved>(*level); }
+    bool restore(std::shared_ptr<Snapshot> const& snapshot) override {
+        auto saved = std::dynamic_pointer_cast<Saved>(snapshot);
+        if (!saved) return false;
+        level = std::make_unique<Level>(saved->levelCopy);
+        for (auto& player : level->gameStates) player.level = level.get();
+        return true;
+    }
     Observation step(std::uint8_t mask) override {
         level->runFrame((mask & 1) != 0);
         return observe();
