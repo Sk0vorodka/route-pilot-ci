@@ -38,12 +38,12 @@ std::vector<NativeCase> const& nativeCases() {
         make("cube-empty", settings(0) + course(), 0),
         make("cube-wall", settings(0) + course(wall()), 0),
         make("cube-triple-spike", settings(0) + course(spikes()), 0),
-        make("ship-straight-fly", settings(2) + course(shipCorridor()), 1),
-        make("ball-gravity", settings(3) + course(spikes()), 2),
-        make("ufo-timing", settings(4) + course(shipCorridor()), 3),
-        make("wave-corridor", settings(5) + course(shipCorridor()), 4),
-        make("robot-wall", settings(6) + course(wall()), 5),
-        make("spider-wall", settings(7) + course(wall()), 6),
+        make("ship-straight-fly", settings(1) + course(shipCorridor()), 1),
+        make("ball-gravity", settings(2) + course(spikes()), 2),
+        make("ufo-timing", settings(3) + course(shipCorridor()), 3),
+        make("wave-corridor", settings(4) + course(shipCorridor()), 4),
+        make("robot-wall", settings(5) + course(wall()), 5),
+        make("spider-wall", settings(6) + course(wall()), 6),
         make("swing-wall", settings(7) + course(wall()), 7),
         make("yellow-orb", settings(0) + course(object(36, 240, 105) + wall()), 0),
         make("blue-orb", settings(0) + course(object(84, 240, 105) + wall()), 0),
@@ -59,11 +59,11 @@ std::vector<NativeCase> const& nativeCases() {
         make("speed-portal", settings(0) + course(object(202, 240, 105) + spikes()), 0),
         make("shared-dual", settings(0, false, false, true) + course(spikes()), 0),
         make("independent-dual", settings(0, false, false, true, true) + course(spikes()), 0, false, true),
-        make("platformer-wall", settings(0, false, false, false, false, true) + course(wall()), 0, true),
+        make("platformer-wall", settings(0, false, false, false, false, true) + wall() + object(3600, 900, 105), 0, true),
         [] {
             NativeCase negative = make("unsolvable-wall", settings(0) + course([] {
                 std::string objects;
-                for (int i = 0; i < 12; ++i) objects += object(1, 300, 105 + i * 30);
+                for (int i = 0; i < 12; ++i) objects += object(8, 300, 105 + i * 30);
                 return objects;
             }()), 0);
             negative.expectSolution = false;
