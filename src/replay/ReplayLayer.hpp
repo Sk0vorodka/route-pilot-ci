@@ -18,14 +18,14 @@ public:
     Observation const& observation() const { return m_observation; }
     // Player position observed at each route tick, index == tick. Used by the
     // autopilot to locate the first divergence between study and real play.
-    std::vector<float> const& pathX() const { return m_pathX; }
-    std::vector<float> const& pathY() const { return m_pathY; }
+    std::vector<double> const& pathX() const { return m_pathX; }
+    std::vector<double> const& pathY() const { return m_pathY; }
 
 private:
     RouteCursor m_cursor;
     Observation m_observation;
-    std::vector<float> m_pathX;
-    std::vector<float> m_pathY;
+    std::vector<double> m_pathX;
+    std::vector<double> m_pathY;
 };
 
 } // namespace pilot

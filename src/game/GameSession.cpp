@@ -744,6 +744,10 @@ void pilot::shutdownSessions() {
     s_pageHost = nullptr;
 }
 
+void pilot::resetShutdown() {
+    shuttingDown = false;
+}
+
 void pilot::restoreMenuAudio() {
     if (shuttingDown) return;
     // When a real level is taking over (its PlayLayer::init flipped

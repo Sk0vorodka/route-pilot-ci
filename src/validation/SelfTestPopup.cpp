@@ -56,6 +56,7 @@ SelfTestPopup* SelfTestPopup::create() {
 }
 
 bool SelfTestPopup::init() {
+    if (!sessionHost()) return false;
     if (!Popup::init(PopupWidth, PopupHeight)) return false;
     setTitle("Route Pilot Self Test");
     setID("route-pilot-self-test");

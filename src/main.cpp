@@ -14,12 +14,17 @@
 using namespace geode::prelude;
 
 namespace {
+bool pilotStopped = false;
 void shutdownPilot() {
-    static bool stopped = false;
-    if (stopped) return;
-    stopped = true;
+    if (pilotStopped) return;
+    pilotStopped = true;
     pilot::shutdownSessions();
     pilot::shutdownAutopilot();
+}
+
+void resetPilotShutdown() {
+    pilotStopped = false;
+    pilot::resetShutdown();
 }
 }
 
@@ -37,6 +42,7 @@ class $modify(RoutePilotDirector, CCDirector) {
 
 class $modify(RoutePilotLevelInfo, LevelInfoLayer) {
     bool init(GJGameLevel* level, bool challenge) {
+        resetPilotShutdown();
         if (!LevelInfoLayer::init(level, challenge)) return false;
         if (!level || challenge) return true;
         auto type = level->m_levelType;

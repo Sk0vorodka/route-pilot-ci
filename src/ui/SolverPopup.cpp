@@ -567,7 +567,11 @@ void SolverPopup::onPlay(CCObject* sender) {
 void SolverPopup::onSelfTest(CCObject* sender) {
     onClose(sender);
     queueInMainThread([] {
-        if (auto popup = SelfTestPopup::create()) popup->show();
+        if (auto popup = SelfTestPopup::create()) {
+            popup->show();
+        } else {
+            FLAlertLayer::create("Route Pilot", "Open a level page before starting Self Test.", "OK")->show();
+        }
     });
 }
 

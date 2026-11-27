@@ -19,8 +19,8 @@ struct SavedRoute {
     std::string fingerprint;
     // Expected player position per route tick from the verification run.
     // Memory-only: filled by the study/verification, not serialized.
-    std::vector<float> pathX;
-    std::vector<float> pathY;
+    std::vector<double> pathX;
+    std::vector<double> pathY;
 };
 
 std::string levelFingerprint(GJGameLevel* level);

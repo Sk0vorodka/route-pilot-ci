@@ -8,6 +8,10 @@
 #include <iomanip>
 #include <sstream>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 using namespace geode::prelude;
 
 namespace pilot {
@@ -113,15 +117,21 @@ bool saveRoute(GJGameLevel* level, SavedRoute const& route) {
         stream << json.dump();
         stream.close();
         if (!stream) return false;
+#ifdef _WIN32
+        // Replace the previous cache atomically; never leave a crash window
+        // where the old route has already been removed but the new one is absent.
+        return MoveFileExW(temporary.c_str(), path.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
         std::error_code ec;
         std::filesystem::rename(temporary, path, ec);
         if (ec) {
-            // Windows rename does not replace an existing destination.
             std::filesystem::remove(path, ec);
             ec.clear();
             std::filesystem::rename(temporary, path, ec);
         }
         return !ec;
+#endif
     } catch (std::exception const& error) {
         log::warn("Route cache could not be saved: {}", error.what());
         return false;

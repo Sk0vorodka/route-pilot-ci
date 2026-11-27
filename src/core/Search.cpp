@@ -28,12 +28,16 @@ class MemoryBudget final : public std::pmr::memory_resource {
 public:
     MemoryBudget(SearchStats& stats, std::size_t limit) : stats_(stats), limit_(limit) {}
 
-    bool fits(std::size_t bytes) const { return bytes <= limit_ - stats_.memoryBytes; }
+    bool fits(std::size_t bytes) const {
+        return stats_.memoryBytes <= limit_ && bytes <= limit_ - stats_.memoryBytes;
+    }
     void add(std::size_t bytes) {
         stats_.memoryBytes += bytes;
         stats_.peakMemoryBytes = std::max(stats_.peakMemoryBytes, stats_.memoryBytes);
     }
-    void remove(std::size_t bytes) { stats_.memoryBytes -= bytes; }
+    void remove(std::size_t bytes) {
+        stats_.memoryBytes = bytes <= stats_.memoryBytes ? stats_.memoryBytes - bytes : 0;
+    }
 
 private:
     void* do_allocate(std::size_t bytes, std::size_t alignment) override {
@@ -1215,7 +1219,7 @@ private:
         }
         for (auto* link = trace.get(); link; link = link->parent.get()) {
             auto input = link->action;
-            if (route_.back().mask == input.mask) {
+            if (!route_.empty() && route_.back().mask == input.mask) {
                 route_.back().ticks += input.ticks;
             } else {
                 route_.push_back(input);

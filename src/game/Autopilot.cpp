@@ -17,8 +17,8 @@ namespace {
         std::uint64_t generation = 0;
         bool clickBetweenSteps = false;
         bool clickOnSteps = false;
-        std::vector<float> pathX; // Expected player x per route tick (pathX[0] = spawn).
-        std::vector<float> pathY;
+        std::vector<double> pathX; // Expected player x per route tick (pathX[0] = spawn).
+        std::vector<double> pathY;
     };
     struct Controller {
         PlayLayer* layer = nullptr; // Native scene owns it, never GameSession.
@@ -277,10 +277,10 @@ void autopilotBeforeTick(GJBaseGameLayer* base, float dt, bool half, bool last) 
             float actualX = player->getPositionX();
             float actualY = player->getPositionY();
             if (tick < controller.prepared.pathX.size()) {
-                float expectedX = controller.prepared.pathX[tick];
-                float expectedY = controller.prepared.pathY[tick];
-                float dx = actualX - expectedX;
-                float dy = actualY - expectedY;
+                double expectedX = controller.prepared.pathX[tick];
+                double expectedY = controller.prepared.pathY[tick];
+                double dx = actualX - expectedX;
+                double dy = actualY - expectedY;
                 if (!controller.divergenceLogged &&
                     (std::fabs(dx) > .5f || std::fabs(dy) > .5f)) {
                     controller.divergenceLogged = true;
