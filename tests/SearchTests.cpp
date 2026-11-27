@@ -772,6 +772,31 @@ void repairStagnationAndFanoutBounds() {
     CHECK(bounded.stats().memoryBytes == 0);
 }
 
+void orbPriorityOrder() {
+    const auto makeSim = [] {
+        auto sim = exact({1, 1});
+        sim.initial.ringNear = true;
+        return sim;
+    };
+    SearchSettings settings;
+    settings.maxRunTicks = 2;
+
+    auto prioritySim = makeSim();
+    Search priority(prioritySim, settings);
+    CHECK(run(priority) == SearchStatus::Solved);
+    CHECK(priority.solution() == Route{{1, 2}});
+    CHECK(priority.stats().explored == 1); // Interaction branch completes first.
+
+    auto baselineSim = exact({1, 1});
+    baselineSim.initial.ringNear = false;
+    Search baseline(baselineSim, settings);
+    CHECK(run(baseline) == SearchStatus::Solved);
+    CHECK(baseline.solution() == Route{{1, 2}});
+    CHECK(baseline.stats().explored > priority.stats().explored);
+    std::cout << "Orb priority order: explored " << baseline.stats().explored
+              << " -> " << priority.stats().explored << '\n';
+}
+
 void nondeterministicPrefixFailures() {
     SearchSettings settings;
     settings.prefixReplay = true;
@@ -835,6 +860,7 @@ int main() {
     emptyCourseNeedsNoInput();
     deathGuidedLookahead();
     repairStagnationAndFanoutBounds();
+    orbPriorityOrder();
     nondeterministicPrefixFailures();
     std::cout << "All Route Pilot search tests passed\n";
 }

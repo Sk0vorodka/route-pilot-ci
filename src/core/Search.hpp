@@ -17,6 +17,8 @@ struct Observation {
     std::uint8_t mode = 0;
     std::uint8_t heldMask = 0; // Live hold mask, for search-state diversity.
     bool grounded = false;
+    bool ringNear = false; // A ring is in activation range; try interaction first.
+    bool padNear = false; // A pad is in activation range; try its trajectory first.
     bool dual = false;
     double x2 = 0, y2 = 0, vx2 = 0, vy2 = 0;
 };

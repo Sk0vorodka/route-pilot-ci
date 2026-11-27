@@ -471,6 +471,8 @@ Observation GameSession::observe() const {
     result.mode = playerMode(p);
     result.grounded = p->m_isOnGround;
     result.dual = layer->m_gameState.m_isDualMode;
+    result.ringNear = p->m_touchedRing;
+    result.padNear = p->m_touchedPad;
     if (result.dual && layer->m_player2) {
         auto p2 = layer->m_player2;
         result.alive = result.alive && !p2->m_isDead;
@@ -478,6 +480,8 @@ Observation GameSession::observe() const {
         result.y2 = p2->getPositionY();
         result.vx2 = p2->m_platformerXVelocity;
         result.vy2 = p2->m_yVelocity;
+        result.ringNear = result.ringNear || p2->m_touchedRing;
+        result.padNear = result.padNear || p2->m_touchedPad;
     }
     std::uint64_t key = layer->m_randomSeed;
     mix(key, m_tick);

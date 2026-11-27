@@ -954,6 +954,24 @@ private:
     }
 
     void beginAction() {
+        // At an orb/pad the interaction branch is tried first. If it dies,
+        // nextMask() still explores jump-over/no-input alternatives from the
+        // same parent instead of discarding the state.
+        orderedMaskCount_ = 0;
+        std::size_t priorityIndex = maskCount_;
+        if (last_.ringNear || last_.padNear) {
+            for (std::size_t i = 0; i < maskCount_; ++i) {
+                if (masks_[i] != 0) {
+                    priorityIndex = i;
+                    orderedMasks_[orderedMaskCount_++] = masks_[i];
+                    break;
+                }
+            }
+        }
+        for (std::size_t i = 0; i < maskCount_; ++i) {
+            if (i == priorityIndex) continue;
+            orderedMasks_[orderedMaskCount_++] = masks_[i];
+        }
         if (maskIndex_ + 1 == maskCount_) {
             dropSnapshot(parent_);
             parentSlot_ = false;
@@ -1031,7 +1049,7 @@ private:
         if (!canStep()) {
             return;
         }
-        const auto mask = masks_[maskIndex_];
+        const auto mask = orderedMasks_[maskIndex_];
         last_ = sim_.step(mask);
         ++actionTicks_;
         updateProgress();
@@ -1161,10 +1179,10 @@ private:
 
         if (node.ticks != 0) {
             node.trace = std::allocate_shared<Trace>(std::pmr::polymorphic_allocator<Trace>{&memory_},
-                parent_.trace, Action{masks_[maskIndex_], actionTicks_});
+                parent_.trace, Action{orderedMasks_[maskIndex_], actionTicks_});
         }
         if (settings_.deathGuidance && deathGeneration_ &&
-            parentDeathGeneration_ == deathGeneration_ && masks_[maskIndex_] != parentDeathMask_) {
+            parentDeathGeneration_ == deathGeneration_ && orderedMasks_[maskIndex_] != parentDeathMask_) {
             node.rescueGeneration = deathGeneration_;
             node.rescueDistance = parentDeathTick_ > node.ticks ? parentDeathTick_ - node.ticks : 0;
         }
@@ -1332,7 +1350,9 @@ private:
     std::optional<Working> working_;
     Node parent_;
     std::array<std::uint8_t, 36> masks_{};
+    std::array<std::uint8_t, 36> orderedMasks_{};
     std::size_t maskCount_ = 0;
+    std::size_t orderedMaskCount_ = 0;
     std::size_t maskIndex_ = 0;
     std::size_t nextBucket_ = 0;
     std::size_t durationIndex_ = 0;
