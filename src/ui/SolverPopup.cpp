@@ -579,7 +579,7 @@ void SolverPopup::onClose(CCObject* sender) {
     m_phase = Phase::Closing;
     unscheduleUpdate();
     stopSearch();
-    m_session.reset();
+    pilot::releaseSessionDeferred(std::move(m_session));
     m_verified.reset();
     pilot::restoreMenuAudio();
     Popup::onClose(sender);
@@ -589,7 +589,7 @@ void SolverPopup::onExit() {
     m_phase = Phase::Closing;
     unscheduleUpdate();
     stopSearch();
-    m_session.reset();
+    pilot::releaseSessionDeferred(std::move(m_session));
     Popup::onExit();
 }
 

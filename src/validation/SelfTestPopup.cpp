@@ -210,8 +210,7 @@ void SelfTestPopup::finishCase(bool passed, std::string const& detail) {
     }
     log::info("Route Pilot self-test case {}: {} — {}", m_case->name, passed ? "PASS" : "FAIL", detail);
     m_search.reset();
-    m_session.reset();
-    releaseSession();
+    pilot::releaseSessionDeferred(std::move(m_session));
     ++m_index;
     m_case = nullptr;
     m_stage = Stage::CaseDone;
@@ -239,16 +238,14 @@ void SelfTestPopup::onClose(CCObject* sender) {
     if (m_stage == Stage::Closing) return;
     m_stage = Stage::Closing;
     m_search.reset();
-    m_session.reset();
-    releaseSession();
+    pilot::releaseSessionDeferred(std::move(m_session));
     closeReport();
     Popup::onClose(sender);
 }
 
 void SelfTestPopup::onExit() {
     m_search.reset();
-    m_session.reset();
-    releaseSession();
+    pilot::releaseSessionDeferred(std::move(m_session));
     closeReport();
     Popup::onExit();
 }

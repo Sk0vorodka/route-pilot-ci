@@ -1,12 +1,19 @@
 {
     "geode": "6.0.0",
-    "gd": { "win": "2.2091", "android": "2.2091" },
-    "version": "v0.9.0",
+    "gd": {
+        "win": "2.2091",
+        "android": "2.2091"
+    },
+    "version": "v0.9.1",
     "id": "artem.route_pilot",
     "name": "Route Pilot",
     "developer": "artem",
     "description": "Studies normal-mode input routes and drives the original level's Play flow with an internal autopilot.",
-    "tags": ["offline", "utility", "gameplay"],
+    "tags": [
+        "offline",
+        "utility",
+        "gameplay"
+    ],
     "settings": {
         "search-seconds": {
             "type": "int",

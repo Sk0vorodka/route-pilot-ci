@@ -732,7 +732,7 @@ void pilot::setSessionHost(CCNode* host) {
 
 void pilot::clearSessionHost(CCNode* expected) {
     if (s_pageHost.data() != expected) return;
-    releaseSession();
+    releaseSessionDeferred();
     s_pageHost = nullptr;
 }
 
@@ -765,6 +765,19 @@ void pilot::releaseSession() {
     auto old = std::move(s_session);
     s_sessionFingerprint.clear();
     if (old) old->close();
+}
+
+void pilot::releaseSessionDeferred(std::shared_ptr<GameSession>&& session) {
+    auto old = session ? std::move(session) : std::move(s_session);
+    if (s_session && old && s_session.get() == old.get()) s_session.reset();
+    s_sessionFingerprint.clear();
+    if (!old) return;
+    // Destroying thousands of level nodes can race with main-thread UI
+    // callbacks queued by other mods. Keep the session alive through this
+    // frame and tear it down after the queue has drained.
+    Loader::get()->queueInMainThread([session = std::move(old)] {
+        session->close();
+    });
 }
 
 void pilot::shutdownSessions() {
