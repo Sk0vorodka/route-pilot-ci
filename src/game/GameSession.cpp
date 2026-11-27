@@ -664,6 +664,13 @@ void GameSession::onDeath(PlayerObject* player, GameObject* object) {
     m_dead = true;
     m_layer->m_playerDied = true;
     if (player) player->m_isDead = true;
+    m_lastDeath.valid = true;
+    m_lastDeath.tick = m_tick;
+    if (player) {
+        m_lastDeath.x = player->getPositionX();
+        m_lastDeath.y = player->getPositionY();
+    }
+    m_lastDeath.objectId = object ? static_cast<int>(object->m_objectID) : -1;
 }
 
 void GameSession::onComplete() {

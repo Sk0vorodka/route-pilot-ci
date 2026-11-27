@@ -163,6 +163,17 @@ bool SolverPopup::init(GJGameLevel* level) {
             m_mainLayer->addChild(menu, 2);
         }
     }
+    if (auto sprite = ButtonSprite::create(
+            "Trace", 84, 0, .45f, true, "bigFont.fnt", "GJ_button_04.png", 24.f)) {
+        auto button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(SolverPopup::onTrace));
+        auto menu = CCMenu::create();
+        if (button && menu) {
+            button->setPosition({0.f, 0.f});
+            menu->setPosition({55.f, 180.f});
+            menu->addChild(button);
+            m_mainLayer->addChild(menu, 2);
+        }
+    }
 
     beginAttempt(true);
     return true;
@@ -562,6 +573,24 @@ void SolverPopup::onPlay(CCObject* sender) {
             FLAlertLayer::create("Route Pilot", "The level page is no longer ready to play.", "OK")->show();
         }
     });
+}
+
+void SolverPopup::onTrace(CCObject*) {
+    std::string death = "No death recorded";
+    if (m_session && m_session->lastDeath().valid) {
+        auto const& deathTrace = m_session->lastDeath();
+        death = fmt::format("Tick {}, pos ({:.1f}, {:.1f}), object {}",
+            deathTrace.tick, deathTrace.x, deathTrace.y,
+            deathTrace.objectId < 0 ? std::string("none") : std::to_string(deathTrace.objectId));
+    }
+    auto text = fmt::format(
+        "Phase: {}\nBest: {:.1f}%\nBest point: ({:.1f}, {:.1f})\n"
+        "Explored: {}\nSimulated ticks: {}\nRepair best tick: {}\n"
+        "Repair active: {}\nLast death: {}",
+        m_phaseLabel->getString(), m_stats.bestProgress, m_stats.bestX, m_stats.bestY,
+        m_stats.explored, m_stats.simulatedTicks, m_stats.repairBestTick,
+        m_stats.repairActive ? "yes" : "no", death);
+    FLAlertLayer::create("Route Trace", text, "OK")->show();
 }
 
 void SolverPopup::onSelfTest(CCObject* sender) {

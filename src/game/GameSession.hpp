@@ -41,12 +41,21 @@ public:
     std::uint32_t tick() const { return m_tick; }
     bool presenting() const { return m_presenting; }
 
+    struct DeathTrace {
+        bool valid = false;
+        std::uint32_t tick = 0;
+        double x = 0;
+        double y = 0;
+        int objectId = -1;
+    };
+
     static GameSession* active();
     static GameSession* owner(GJBaseGameLayer* layer);
     static bool automated();
     static bool silent();
     static bool injecting();
     static bool constructing();
+    DeathTrace const& lastDeath() const { return m_lastDeath; }
     void onSetup(PlayLayer* layer);
     void onDeath(PlayerObject* player, GameObject* object);
     void onComplete();
@@ -71,6 +80,7 @@ private:
     std::uint32_t m_tickLogs = 0;
     bool m_stepping = false;
     std::uint32_t m_deathLogs = 0;
+    DeathTrace m_lastDeath;
     bool m_savedGameplayActive = false;
     bool m_ready = false;
     bool m_dead = false;

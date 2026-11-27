@@ -871,7 +871,14 @@ private:
         }
     }
 
-    void updateProgress() { stats_.bestProgress = std::max(stats_.bestProgress, percent(last_.progress)); }
+    void updateProgress() {
+        const auto value = percent(last_.progress);
+        if (value > stats_.bestProgress) {
+            stats_.bestProgress = value;
+            stats_.bestX = last_.x;
+            stats_.bestY = last_.y;
+        }
+    }
 
     Node makeNode(std::uint32_t ticks) const {
         const auto value = percent(last_.progress);

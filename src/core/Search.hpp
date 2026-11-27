@@ -85,6 +85,8 @@ struct SearchSettings {
 
 struct SearchStats {
     float bestProgress = 0;
+    double bestX = 0;
+    double bestY = 0;
     std::uint64_t explored = 0; // Action trajectories tried, including failed ones.
     std::uint64_t rejectedCandidates = 0; // Candidates that failed fresh validation.
     std::uint64_t dedupSkipped = 0; // Exact rejected routes not validated again.

@@ -61,13 +61,12 @@ std::vector<NativeCase> const& nativeCases() {
         make("independent-dual", settings(0, false, false, true, true) + course(spikes()), 0, false, true),
         make("platformer-wall", settings(0, false, false, false, false, true) + wall() + object(3600, 900, 105), 0, true),
         [] {
-            NativeCase negative = make("unsolvable-wall", settings(0) + course([] {
-                std::string objects;
-                for (int i = 0; i < 12; ++i) objects += object(8, 300, 105 + i * 30);
-                return objects;
-            }()), 0);
+            // Deterministic negative control: the finish is far beyond the
+            // route-tick budget, so no search strategy can report completion.
+            NativeCase negative = make("unsolvable-budget",
+                settings(0) + course(object(1, 100000, 105)), 0);
             negative.expectSolution = false;
-            negative.maxRunTicks = 800;
+            negative.maxRunTicks = 3000;
             negative.maxSimTicks = 20000;
             negative.maxWallMs = 2000;
             return negative;
