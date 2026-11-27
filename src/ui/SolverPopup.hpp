@@ -52,7 +52,6 @@ private:
     void onRetry(cocos2d::CCObject*);
     void onPlay(cocos2d::CCObject*);
     void onSelfTest(cocos2d::CCObject*);
-    void onTrace(cocos2d::CCObject*);
     void onWatch(cocos2d::CCObject*);
     void setWatch(bool visible);
 

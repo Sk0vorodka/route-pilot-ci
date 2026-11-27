@@ -686,7 +686,14 @@ void GameSession::setPresentation(bool visible) {
     m_layer->setZOrder(0);
     m_layer->m_isSilent = !visible;
     m_layer->m_skipAudioStep = !visible;
-    if (visible) m_layer->updateTestModeLabel();
+    if (visible) {
+        m_layer->updateTestModeLabel();
+        // The hidden simulation was prepared silently. Restore its own level
+        // audio now that the user can watch it; death SFX alone would otherwise
+        // play because music was never started.
+        m_layer->prepareMusic(false);
+        m_layer->startMusic();
+    }
 }
 
 // Session reuse across popup opens and retries. Creating and destroying a
