@@ -248,6 +248,7 @@ void GameSession::close() {
             log::info("Route Pilot simulation cleanup: objects {} -> {}.", before, after);
         }
         if (m_host) {
+            if (m_host->getParent()) m_host->removeFromParentAndCleanup(false);
             if (m_entered && m_host->isRunning()) m_host->onExit();
             m_host->removeAllChildrenWithCleanup(true);
             m_host->cleanup();
@@ -680,13 +681,24 @@ void GameSession::onComplete() {
 
 void GameSession::setPresentation(bool visible) {
     m_presenting = visible;
-    if (!m_layer) return;
+    if (!m_layer || !m_host) return;
     Context context(*this);
     m_layer->setVisible(visible);
     m_layer->setZOrder(0);
     m_layer->m_isSilent = !visible;
     m_layer->m_skipAudioStep = !visible;
     if (visible) {
+        // The isolated host is not parented to the page by default. Attach it
+        // to the running scene so Watch actually renders the simulation.
+        if (!m_host->getParent()) {
+            auto scene = CCDirector::get()->getRunningScene();
+            if (scene) {
+                // begin() manually entered the host. Re-enter it through the
+                // scene lifecycle instead of leaving it running twice.
+                if (m_host->isRunning()) m_host->onExit();
+                scene->addChild(m_host, -1000);
+            }
+        }
         m_layer->updateTestModeLabel();
         // The hidden simulation was prepared silently. Restore its own level
         // audio now that the user can watch it; death SFX alone would otherwise
