@@ -52,8 +52,6 @@ private:
     void onRetry(cocos2d::CCObject*);
     void onPlay(cocos2d::CCObject*);
     void onSelfTest(cocos2d::CCObject*);
-    void onWatch(cocos2d::CCObject*);
-    void setWatch(bool visible);
 
     geode::Ref<GJGameLevel> m_level;
     std::shared_ptr<GameSession> m_session;
@@ -73,7 +71,6 @@ private:
     std::string m_fingerprint;
     bool m_tryCache = false;
     bool m_cacheRoutes = true;
-    bool m_watch = false;
     bool m_updating = false;
     bool m_musicSeen = false;
     Clock::time_point m_lastMusicCheck{};

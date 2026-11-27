@@ -163,18 +163,6 @@ bool SolverPopup::init(GJGameLevel* level) {
             m_mainLayer->addChild(menu, 2);
         }
     }
-    if (auto sprite = ButtonSprite::create(
-            "Watch", 84, 0, .45f, true, "bigFont.fnt", "GJ_button_04.png", 24.f)) {
-        auto button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(SolverPopup::onWatch));
-        auto menu = CCMenu::create();
-        if (button && menu) {
-            button->setPosition({0.f, 0.f});
-            menu->setPosition({55.f, 180.f});
-            menu->addChild(button);
-            m_mainLayer->addChild(menu, 2);
-        }
-    }
-
     beginAttempt(true);
     return true;
 }
@@ -287,7 +275,6 @@ void SolverPopup::pumpLoading() {
         startSearch("Trying input sequences in the game simulation.");
         return;
     }
-    if (m_watch) m_session->setPresentation(true);
 
     setPhase(Phase::ValidatingCache, "Validating", "Testing the saved route from the start.");
     if (!m_cursor.reset(*m_session, *m_cached)) {
@@ -298,7 +285,6 @@ void SolverPopup::pumpLoading() {
 void SolverPopup::startSearch(char const* detail) {
     m_session->releaseInputs();
     m_session->setSeed(m_seed);
-    if (m_watch) m_session->setPresentation(true);
     m_stats = {};
 
     // Cheap heuristic first: many structures are solved by simply holding the
@@ -463,7 +449,6 @@ void SolverPopup::acceptRoute(SavedRoute route, bool fromCache) {
     // separate resumable replay here; completion is finalized by pumpRecording.
     if (!fromCache) {
         m_candidate.emplace(std::move(route));
-        setWatch(m_watch);
         setPhase(Phase::RecordingRoute, "Validating", "Recording the route trajectory.");
         if (!m_cursor.reset(*m_session, *m_candidate)) {
             m_candidate.reset();
@@ -528,7 +513,6 @@ void SolverPopup::finish(Phase phase, char const* detail) {
     setPhase(phase, title, detail);
     refreshStats();
     stopSearch();
-    if (m_session) m_session->setPresentation(false);
     pilot::restoreMenuAudio();
 }
 
@@ -579,15 +563,6 @@ void SolverPopup::onPlay(CCObject* sender) {
     });
 }
 
-void SolverPopup::onWatch(CCObject*) {
-    setWatch(!m_watch);
-}
-
-void SolverPopup::setWatch(bool visible) {
-    m_watch = visible;
-    if (m_session) m_session->setPresentation(visible);
-}
-
 void SolverPopup::onSelfTest(CCObject* sender) {
     onClose(sender);
     queueInMainThread([] {
@@ -604,7 +579,6 @@ void SolverPopup::onClose(CCObject* sender) {
     m_phase = Phase::Closing;
     unscheduleUpdate();
     stopSearch();
-    if (m_session) m_session->setPresentation(false);
     m_session.reset();
     m_verified.reset();
     pilot::restoreMenuAudio();
@@ -615,7 +589,6 @@ void SolverPopup::onExit() {
     m_phase = Phase::Closing;
     unscheduleUpdate();
     stopSearch();
-    if (m_session) m_session->setPresentation(false);
     m_session.reset();
     Popup::onExit();
 }
