@@ -522,6 +522,7 @@ private:
         repairIndex_ = 0;
         repairOffset_ = 0;
         repairTick_ = 0;
+        repairContactTick_ = 0;
         repairStagnationTicks_ = 0;
         repairAttemptBestProgress_ = -1.f;
         repairAttemptBestX_ = -std::numeric_limits<double>::infinity();
@@ -540,6 +541,19 @@ private:
     }
 
     void generateRepairs() {
+        if (repairContactTick_ > 1 && repairBestTick_ > 1) {
+            // A failed attempt proved where an orb/pad was touched. Put a real
+            // button edge before that contact instead of trying it too late.
+            for (std::uint32_t lead : {1u, 2u, 4u, 8u, 16u}) {
+                const auto start = repairContactTick_ > lead + 1
+                    ? repairContactTick_ - lead - 1 : 0;
+                const auto end = std::min(repairBestTick_, repairContactTick_ + 1);
+                auto frames = repairFrames_;
+                for (auto i = start; i < end; ++i) frames[i] = 1;
+                if (start > 0 && frames[start - 1] == 1) frames[start - 1] = 0;
+                enqueueRepair(compress(frames));
+            }
+        }
         // Start with the usual jump lead, then widen the window. Offset zero
         // changes the fatal tick itself; larger offsets act before it.
         std::vector<std::uint32_t> offsets{32, 40, 48, 52, 56, 60, 64, 72, 80, 96, 24, 16, 8, 4, 0};
@@ -633,6 +647,9 @@ private:
         }
         last_ = sim_.step(mask);
         ++repairTick_;
+        if (!repairContactTick_ && (last_.ringNear || last_.padNear)) {
+            repairContactTick_ = repairTick_;
+        }
         if (repairIndex_ < repairCandidate_.size() &&
             ++repairOffset_ == repairCandidate_[repairIndex_].ticks) {
             ++repairIndex_;
@@ -1372,6 +1389,7 @@ private:
     std::size_t repairQueueIndex_ = 0;
     std::size_t repairAttempts_ = 0;
     std::uint32_t repairMultiRound_ = 0;
+    std::uint32_t repairContactTick_ = 0;
     std::uint32_t repairOffset_ = 0;
     std::uint32_t repairTick_ = 0;
     std::uint32_t repairBestTick_ = 0;

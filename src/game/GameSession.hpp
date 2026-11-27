@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace pilot {
 
@@ -92,6 +93,15 @@ private:
     bool m_constructing = false;
     bool m_closed = false;
 
+    struct EffectObject {
+        int id;
+        float x;
+        float y;
+    };
+    std::vector<EffectObject> m_effectObjects;
+
+    void prepareEffectObjects();
+    void updateEffectProximity(Observation& result);
     void applyMask(std::uint8_t mask, bool force = false);
     void disableInput();
     void clearTerminal();

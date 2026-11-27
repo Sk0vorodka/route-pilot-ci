@@ -54,6 +54,7 @@ std::vector<NativeCase> const& nativeCases() {
         make("yellow-pad", settings(0) + course(object(35, 240, 105) + wall()), 0),
         make("blue-pad", settings(0) + course(object(67, 240, 105) + wall()), 0),
         make("pink-pad", settings(0) + course(object(140, 240, 105) + wall()), 0),
+        make("ball-blue-pad", settings(2) + course(object(67, 240, 105) + spikes()), 2),
         make("gravity-portal", settings(0) + course(object(11, 240, 105) + object(8, 450, 285)), 0),
         make("mini-portal", settings(0) + course(object(101, 240, 105) + wall()), 0),
         make("speed-portal", settings(0) + course(object(202, 240, 105) + spikes()), 0),

@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <sstream>
 #include <unordered_map>
 
 using namespace geode::prelude;
@@ -217,6 +218,48 @@ GameSession::GameSession(GJGameLevel* level) {
     m_scheduler = Ref<CCScheduler>::adopt(new CCScheduler);
     m_actions = Ref<CCActionManager>::adopt(new CCActionManager);
     m_scheduler->scheduleUpdateForTarget(m_actions, -1000, false);
+    prepareEffectObjects();
+}
+
+void GameSession::prepareEffectObjects() {
+    if (!m_level) return;
+    std::stringstream levelStream(m_level->m_levelString);
+    std::string part;
+    while (std::getline(levelStream, part, ';')) {
+        std::stringstream fields(part);
+        std::string key, value;
+        std::unordered_map<int, std::string> object;
+        while (std::getline(fields, key, ',') && std::getline(fields, value, ',')) {
+            try { object[std::stoi(key)] = value; } catch (...) { break; }
+        }
+        int id = 0;
+        try { id = std::stoi(object[1]); } catch (...) { continue; }
+        if (id != 35 && id != 36 && id != 67 && id != 84 && id != 140 &&
+            id != 141 && id != 1022 && id != 1330 && id != 1333) continue;
+        try {
+            m_effectObjects.push_back({id, std::stof(object[2]), std::stof(object[3])});
+        } catch (...) {}
+    }
+    std::sort(m_effectObjects.begin(), m_effectObjects.end(), [](auto const& a, auto const& b) {
+        return a.x < b.x;
+    });
+}
+
+void GameSession::updateEffectProximity(Observation& result) {
+    if (!m_layer || !m_layer->m_player1) return;
+    auto player = m_layer->m_player1;
+    const auto x = player->getPositionX();
+    const auto y = player->getPositionY();
+    for (auto const& object : m_effectObjects) {
+        if (object.x < x - 30.f) continue;
+        if (object.x > x + 180.f) break;
+        if (std::abs(object.y - y) > 150.f) continue;
+        if (object.id == 35 || object.id == 67 || object.id == 140) {
+            result.padNear = true;
+        } else {
+            result.ringNear = true;
+        }
+    }
 }
 
 GameSession::~GameSession() { close(); }
@@ -473,6 +516,7 @@ Observation GameSession::observe() const {
     result.dual = layer->m_gameState.m_isDualMode;
     result.ringNear = p->m_touchedRing;
     result.padNear = p->m_touchedPad;
+    updateEffectProximity(result);
     if (result.dual && layer->m_player2) {
         auto p2 = layer->m_player2;
         result.alive = result.alive && !p2->m_isDead;

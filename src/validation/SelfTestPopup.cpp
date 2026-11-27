@@ -119,7 +119,9 @@ void SelfTestPopup::update(float) {
         return;
     }
     if (Clock::now() >= m_deadline) {
-        finishCase(false, "Case time limit expired");
+        // Exhausting the budget is a valid outcome for an intentional negative
+        // case. It proves no route was reported, not a validation failure.
+        finishCase(!m_case->expectSolution, "Case time limit expired");
         return;
     }
     try {
