@@ -1,0 +1,21 @@
+stages:
+  - build
+
+windows-geode:
+  stage: build
+  tags:
+    - saas-windows-medium-amd64
+  variables:
+    # GitLab cache only covers paths inside the project directory.
+    ROUTE_PILOT_TOOLS: "$CI_PROJECT_DIR/.ci-tools"
+  cache:
+    key: route-pilot-sdk6stable-bindings78d5bb4-llvm21-v3
+    paths:
+      - .ci-tools/
+  script:
+    - ./scripts/ci-build.ps1 -PrepareOnly
+    - ./scripts/ci-build.ps1
+  artifacts:
+    paths:
+      - artifacts/
+    expire_in: 1 week

@@ -1,6 +1,6 @@
 param([switch]$PrepareOnly)
 $ErrorActionPreference = 'Stop'
-$tools = 'C:/route-pilot-tools'
+$tools = if ($env:ROUTE_PILOT_TOOLS) { $env:ROUTE_PILOT_TOOLS } else { 'C:/route-pilot-tools' }
 $sdkCommit = 'fcbf84c15a18924df29c01636d46450f935c220c'
 $bindingsCommit = '78d5bb4eb0732dd636ae16d4dcf6e5ce84ec1221'
 
