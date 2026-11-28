@@ -104,6 +104,7 @@ private:
         float y;
     };
     std::vector<EffectObject> m_effectObjects;
+    float m_levelEndX = 0.f; // Max native object x + 340, platformer progress fallback.
 
     struct HazardRect {
         int id;

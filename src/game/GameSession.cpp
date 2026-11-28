@@ -423,6 +423,13 @@ void GameSession::onSetup(PlayLayer* layer) {
     if (!m_layer) m_layer = layer;
     sessions[layer] = this;
     m_ready = true;
+    m_levelEndX = 0.f;
+    if (m_layer->m_objects) {
+        for (auto object : CCArrayExt<GameObject*>(m_layer->m_objects)) {
+            m_levelEndX = std::max(m_levelEndX, object->getPositionX());
+        }
+    }
+    m_levelEndX += 340.f;
     prepareEffectObjects();
 }
 
@@ -553,11 +560,14 @@ Observation GameSession::observe() const {
     result.x = p->getPositionX();
     result.y = p->getPositionY();
     result.progress = m_complete ? 100.f : std::clamp(layer->getCurrentPercent(), 0.f, 99.9f);
-    if (!m_complete && layer->m_isPlatformer && layer->m_levelLength > 1.f) {
+    if (!m_complete && layer->m_isPlatformer) {
         // Platformer has no native percent bar; drive the search by distance.
-        // x must be assigned before this formula, not after it.
-        result.progress = std::clamp(static_cast<float>(result.x) /
-            layer->m_levelLength * 100.f, 0.f, 99.9f);
+        // m_levelLength can be zero in the hidden layer, so keep a native
+        // max-object-x fallback instead of reporting 0% forever.
+        const auto length = std::max(layer->m_levelLength, m_levelEndX);
+        if (length > 1.f) {
+            result.progress = std::clamp(static_cast<float>(result.x) / length * 100.f, 0.f, 99.9f);
+        }
     }
     result.vx = p->m_platformerXVelocity;
     result.vy = p->m_yVelocity;
