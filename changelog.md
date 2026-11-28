@@ -1,0 +1,19 @@
+# v0.10.0
+
+* Hazard and wall clearance now guides flying modes (ship, UFO, wave, swing) through corridors.
+* Repair can flip gravity just before a pad that must be avoided, anchored on the exact native contact tick.
+* Desynced routes are repaired locally from a seed instead of a blind restart; native playback stops if it diverges from the studied trajectory.
+* Long levels are solved in chunks from the best verified prefix; platformer levels use distance-based progress and a hold-right warm start.
+* Optional debug overlay with trajectory, expected position and hazard hitboxes.
+* Self Test covers 28 native cases including pad-avoidance; hill-climb failures fall back to a clean beam restart.
+
+# v0.9.3
+
+* Study steps now use the same logical tick as playback: one full 240 Hz step, or one pair of Click-Between-Steps halves.
+* A study update that runs a second logical tick fails instead of recording one action for two physics steps.
+* Added the index metadata: about page, changelog, logo, and source link.
+
+# v0.9.2
+
+* Death-repair search, beam search, and a checked playback of the verified route.
+* Hidden simulation does not save progress. Saving records during autoplay is optional and off by default.

@@ -9,6 +9,14 @@
     "name": "Route Pilot",
     "developer": "artem",
     "description": "Studies normal-mode input routes and drives the original level's Play flow with an internal autopilot.",
+    "links": {
+        "homepage": "https://gitlab.com/surarstudios-group/route-pilot",
+        "source": "https://gitlab.com/surarstudios-group/route-pilot"
+    },
+    "issues": {
+        "info": "Report problems on the GitLab issue tracker.",
+        "url": "https://gitlab.com/surarstudios-group/route-pilot/-/issues"
+    },
     "tags": [
         "offline",
         "utility",
