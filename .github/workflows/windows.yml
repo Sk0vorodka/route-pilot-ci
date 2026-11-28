@@ -1,0 +1,34 @@
+name: windows-geode
+
+on:
+  push:
+    branches:
+      - route-pilot-ready
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore pinned SDK and tools cache
+        uses: actions/cache@v4
+        with:
+          path: C:/route-pilot-tools
+          key: route-pilot-sdk6stable-bindings78d5bb4-llvm21-v3
+
+      - name: Prepare pinned stable Geode 6 SDK and Windows tools
+        shell: powershell
+        run: ./scripts/ci-build.ps1 -PrepareOnly
+
+      - name: Build Windows x64 mod and run search tests
+        shell: powershell
+        run: ./scripts/ci-build.ps1
+
+      - name: Upload Route Pilot package
+        uses: actions/upload-artifact@v4
+        with:
+          name: route-pilot
+          path: artifacts/
+          if-no-files-found: error
