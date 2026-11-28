@@ -1460,6 +1460,9 @@ private:
 
     void finish(SearchStatus status) {
         clearWorking();
+        // A solved search must retain only the solution's own bytes. The beam
+        // chunk seed is still needed after BudgetExceeded, but not after Solved.
+        if (status == SearchStatus::Solved) bestBeamTrace_.reset();
         if (status != SearchStatus::Solved) {
             Route{}.swap(route_);
             memory_.remove(routeBytes_);
