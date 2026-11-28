@@ -7,6 +7,12 @@ $bindingsCommit = '78d5bb4eb0732dd636ae16d4dcf6e5ce84ec1221'
 function Check-Exit([string]$step) {
     if ($LASTEXITCODE -ne 0) { throw "$step failed with exit code $LASTEXITCODE" }
 }
+function Native([scriptblock]$cmd, [string]$step) {
+    # Same stderr policy as Checkout-Pinned for cmake/ctest/clang and friends.
+    $ErrorActionPreference = 'Continue'
+    & $cmd
+    Check-Exit $step
+}
 function Fetch([string]$url, [string]$path) {
     if (!(Test-Path $path)) {
         Write-Host "Downloading $([IO.Path]::GetFileName($path))"
@@ -14,6 +20,10 @@ function Fetch([string]$url, [string]$path) {
     }
 }
 function Checkout-Pinned([string]$url, [string]$path, [string]$commit) {
+    # Git reports fetch progress on stderr; with AppVeyor's redirected output
+    # PowerShell 5.1 would turn that into a terminating NativeCommandError.
+    # Real failures are still caught by Check-Exit via $LASTEXITCODE.
+    $ErrorActionPreference = 'Continue'
     if (!(Test-Path "$path/.git")) {
         New-Item -ItemType Directory -Force $path | Out-Null
         & git -C $path init
@@ -84,24 +94,20 @@ $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Componen
 $devshell = Join-Path $vs 'Common7/Tools/Launch-VsDevShell.ps1'
 & $devshell -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
 $env:PATH = "$tools/llvm-21.1.8/bin;$tools/geode-cli-4.0.2;$tools/cmake-3.31.6-windows-x86_64/bin;$tools/ninja;$env:PATH"
-& cmake --version
-& clang-cl --version
-& geode --version
+Native { cmake --version } 'cmake version'
+Native { clang-cl --version } 'clang-cl version'
+Native { geode --version } 'geode version'
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-& cmake -S $repo -B "$repo/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DGEODE_DISABLE_PRECOMPILED_HEADERS=ON -DBUILD_TESTING=ON -DSKIP_BUILDING_CODEGEN=OFF
-Check-Exit 'CMake configure'
-& cmake --build "$repo/build" --config Release --parallel 4
-Check-Exit 'Windows x64 compilation'
+Native { cmake -S $repo -B "$repo/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DGEODE_DISABLE_PRECOMPILED_HEADERS=ON -DBUILD_TESTING=ON -DSKIP_BUILDING_CODEGEN=OFF } 'CMake configure'
+Native { cmake --build "$repo/build" --config Release --parallel 4 } 'Windows x64 compilation'
 New-Item -ItemType Directory -Force "$repo/build/test-results" | Out-Null
-& ctest --test-dir "$repo/build" --output-on-failure --output-junit "$repo/build/test-results/search.xml"
-Check-Exit 'Search tests'
+Native { ctest --test-dir "$repo/build" --output-on-failure --output-junit "$repo/build/test-results/search.xml" } 'Search tests'
 
 New-Item -ItemType Directory -Force "$repo/artifacts" | Out-Null
 Copy-Item "$repo/build/artem.route_pilot.geode" "$repo/artifacts/" -Force
 Copy-Item "$repo/README.md" "$repo/artifacts/README-ru.md" -Force
-& python -I "$repo/scripts/verify-package.py" "$repo/artifacts/artem.route_pilot.geode"
-Check-Exit 'Geode package verification'
+Native { python -I "$repo/scripts/verify-package.py" "$repo/artifacts/artem.route_pilot.geode" } 'Geode package verification'
 $hash = (Get-FileHash "$repo/artifacts/artem.route_pilot.geode" -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText("$repo/artifacts/SHA256SUMS.txt", "$hash  artem.route_pilot.geode`n")
 Write-Host 'Route Pilot package and test report are ready.'
