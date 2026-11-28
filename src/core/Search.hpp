@@ -19,6 +19,9 @@ struct Observation {
     bool grounded = false;
     bool ringNear = false; // A ring is in activation range; try interaction first.
     bool padNear = false; // A pad is in activation range; try its trajectory first.
+    float hazardDist = 1000.f; // Nearest hazard distance, for flying-mode safety ordering.
+    std::uint32_t deathTick = 0; // Exact native tick of this step's death, if reported.
+    int killerId = -1; // Object ID that killed the player on this step, if known.
     bool dual = false;
     double x2 = 0, y2 = 0, vx2 = 0, vy2 = 0;
 };
@@ -102,6 +105,7 @@ struct SearchStats {
     std::size_t repairAttempts = 0;
     std::size_t repairQueueSize = 0;
     bool repairActive = false;
+    int lastKillerId = -1; // Last reported death object, for diagnostics.
 };
 
 // Drive on the simulator's owning thread. It must outlive Search and must not

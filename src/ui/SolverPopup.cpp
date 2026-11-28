@@ -310,6 +310,8 @@ void SolverPopup::startBeamSearch(char const* detail) {
     SearchSettings settings;
     settings.prefixReplay = true;
     settings.repairWarmStart = true;
+    // Longer holds cover straight-fly segments with fewer snapshot operations.
+    settings.actionTicks.push_back(64);
     auto layer = m_session->layer();
     settings.platformer = layer->m_isPlatformer;
     settings.twoPlayer = m_session->level()->m_twoPlayerMode;
@@ -480,7 +482,13 @@ void SolverPopup::pumpRecording() {
         m_candidate.reset();
         finishRoute(std::move(route), false);
     } else if (status == ValidationCursor::Status::Mismatch) {
-        finish(Phase::Error, "The verified route did not replay cleanly.");
+        m_candidate.reset();
+        if (m_recordRetries++ < 1) {
+            log::warn("Route Pilot: verified route desynced on recording; restarting the search.");
+            startBeamSearch("The verified route desynced. Searching for a stable route.");
+        } else {
+            finish(Phase::Error, "The verified route did not replay cleanly.");
+        }
     }
 }
 

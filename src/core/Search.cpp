@@ -86,11 +86,23 @@ struct Node {
     std::size_t snapshotBytes = 0;
     std::uint64_t rescueGeneration = 0;
     std::uint32_t rescueDistance = 0;
+    float hazardDist = 1000.f;
+    std::uint8_t mode = 0;
 };
+
+bool flying(std::uint8_t mode) {
+    // Ship, UFO, wave, swing: clearance separates safe lines from wall grazing.
+    return mode == 1 || mode == 3 || mode == 4 || mode == 7;
+}
 
 bool better(Node const& first, Node const& second) {
     if (first.progress != second.progress) {
         return first.progress > second.progress;
+    }
+    // Symmetric condition: only compare clearance inside one flying-mode class,
+    // so the ordering stays a strict weak ordering across portal transitions.
+    if (flying(first.mode) && flying(second.mode) && first.hazardDist != second.hazardDist) {
+        return first.hazardDist > second.hazardDist;
     }
     if (first.ticks != second.ticks) {
         return first.ticks < second.ticks;
@@ -908,7 +920,10 @@ private:
             (last_.grounded ? 1u : 0u) |
             ((last_.heldMask & 1u) << 1) |
             static_cast<unsigned>(last_.mode) << 2);
-        return Node{ticks, value, last_.stateKey, bucket, phase, {}, {}, 0};
+        auto node = Node{ticks, value, last_.stateKey, bucket, phase, {}, {}, 0};
+        node.hazardDist = last_.hazardDist;
+        node.mode = last_.mode;
+        return node;
     }
 
     void selectParent() {
@@ -1049,7 +1064,9 @@ private:
 
     void noteDeath(std::uint8_t mask) {
         if (!settings_.deathGuidance) return;
-        const auto deathTick = parent_.ticks + actionTicks_;
+        // Prefer the engine's exact death tick over the inferred branch end.
+        const auto deathTick = last_.deathTick ? last_.deathTick : parent_.ticks + actionTicks_;
+        if (last_.killerId >= 0) stats_.lastKillerId = last_.killerId;
         const auto generation = ++deathGeneration_;
         parentDeathGeneration_ = generation;
         parentDeathTick_ = deathTick;

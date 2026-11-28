@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace pilot {
@@ -100,8 +101,20 @@ private:
     };
     std::vector<EffectObject> m_effectObjects;
 
+    struct HazardRect {
+        int id;
+        float x, y, w, h;
+    };
+    // Lazily collected native hazard hitboxes near the player's path. Used
+    // only as a search heuristic; collision itself stays fully native.
+    std::vector<HazardRect> m_hazards;
+    std::unordered_set<std::uint64_t> m_hazardKeys;
+    float m_hazardScanX = -1e9f;
+
     void prepareEffectObjects();
-    void updateEffectProximity(Observation& result);
+    void updateEffectProximity(Observation& result) const;
+    void scanHazardsAhead();
+    float hazardDistance(float x, float y) const;
     void applyMask(std::uint8_t mask, bool force = false);
     void disableInput();
     void clearTerminal();

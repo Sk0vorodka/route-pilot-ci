@@ -4,6 +4,7 @@
 
 #include <Geode/binding/CheckpointObject.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
+#include <Geode/Enums.hpp>
 #include <Geode/binding/GameManager.hpp>
 #include <Geode/binding/GameObjectPhysics.hpp>
 #include <Geode/binding/PlayerCheckpoint.hpp>
@@ -245,7 +246,7 @@ void GameSession::prepareEffectObjects() {
     });
 }
 
-void GameSession::updateEffectProximity(Observation& result) {
+void GameSession::updateEffectProximity(Observation& result) const {
     if (!m_layer || !m_layer->m_player1) return;
     auto player = m_layer->m_player1;
     const auto x = player->getPositionX();
@@ -260,6 +261,49 @@ void GameSession::updateEffectProximity(Observation& result) {
             result.ringNear = true;
         }
     }
+}
+
+void GameSession::scanHazardsAhead() {
+    if (!m_layer || !m_layer->m_player1 || !m_layer->m_objects) return;
+    const auto px = m_layer->m_player1->getPositionX();
+    if (px - m_hazardScanX < 150.f) return;
+    m_hazardScanX = px;
+    bool added = false;
+    for (auto object : CCArrayExt<GameObject*>(m_layer->m_objects)) {
+        if (object->m_objectType != GameObjectType::Hazard) continue;
+        const auto ox = object->getPositionX();
+        if (ox < px - 150.f || ox > px + 1200.f) continue;
+        auto const& rect = object->getObjectRect();
+        // The level keeps its objects across native resets, so id + quantized
+        // position is a stable dedup key for the whole search.
+        const auto qx = static_cast<std::uint64_t>(std::llround(rect.origin.x * 2));
+        const auto qy = static_cast<std::uint64_t>(std::llround(rect.origin.y * 2));
+        std::uint64_t key = static_cast<std::uint32_t>(object->m_objectID);
+        key = (key * 1000003u) ^ qx;
+        key = (key * 1000003u) ^ qy;
+        if (!m_hazardKeys.insert(key).second) continue;
+        m_hazards.push_back({object->m_objectID, rect.origin.x, rect.origin.y,
+            rect.size.width, rect.size.height});
+        added = true;
+    }
+    if (added) {
+        std::sort(m_hazards.begin(), m_hazards.end(), [](auto const& a, auto const& b) {
+            return a.x < b.x;
+        });
+    }
+}
+
+float GameSession::hazardDistance(float x, float y) const {
+    float best = 1000.f;
+    for (auto const& hazard : m_hazards) {
+        if (hazard.x + hazard.w < x - 60.f) continue;
+        if (hazard.x > x + 400.f) break;
+        const float dx = std::max({hazard.x - x, 0.f, x - (hazard.x + hazard.w)});
+        const float dy = std::max({hazard.y - y, 0.f, y - (hazard.y + hazard.h)});
+        best = std::min(best, std::sqrt(dx * dx + dy * dy));
+        if (best <= 0.f) break;
+    }
+    return best;
 }
 
 GameSession::~GameSession() { close(); }
@@ -476,6 +520,10 @@ bool GameSession::reset() {
     m_tick = 0;
     disableNodeInput(m_host);
     disableInput();
+    m_hazards.clear();
+    m_hazardKeys.clear();
+    m_hazardScanX = -1e9f;
+    scanHazardsAhead();
     return true;
 }
 
@@ -517,6 +565,11 @@ Observation GameSession::observe() const {
     result.ringNear = p->m_touchedRing;
     result.padNear = p->m_touchedPad;
     updateEffectProximity(result);
+    result.hazardDist = hazardDistance(static_cast<float>(result.x), static_cast<float>(result.y));
+    if (!result.alive && m_lastDeath.valid && m_lastDeath.tick == m_tick) {
+        result.deathTick = m_lastDeath.tick;
+        result.killerId = m_lastDeath.objectId;
+    }
     if (result.dual && layer->m_player2) {
         auto p2 = layer->m_player2;
         result.alive = result.alive && !p2->m_isDead;
@@ -541,6 +594,7 @@ Observation GameSession::observe() const {
 Observation GameSession::step(std::uint8_t mask) {
     if (!ready() || m_dead || m_complete) return observe();
     Context context(*this);
+    scanHazardsAhead();
     m_pendingMask = mask;
     m_stepCalls = 0;
     m_stepping = true;
