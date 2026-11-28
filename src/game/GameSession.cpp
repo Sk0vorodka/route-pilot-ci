@@ -219,27 +219,18 @@ GameSession::GameSession(GJGameLevel* level) {
     m_scheduler = Ref<CCScheduler>::adopt(new CCScheduler);
     m_actions = Ref<CCActionManager>::adopt(new CCActionManager);
     m_scheduler->scheduleUpdateForTarget(m_actions, -1000, false);
-    prepareEffectObjects();
 }
 
 void GameSession::prepareEffectObjects() {
-    if (!m_level) return;
-    std::stringstream levelStream(m_level->m_levelString);
-    std::string part;
-    while (std::getline(levelStream, part, ';')) {
-        std::stringstream fields(part);
-        std::string key, value;
-        std::unordered_map<int, std::string> object;
-        while (std::getline(fields, key, ',') && std::getline(fields, value, ',')) {
-            try { object[std::stoi(key)] = value; } catch (...) { break; }
-        }
-        int id = 0;
-        try { id = std::stoi(object[1]); } catch (...) { continue; }
+    // Read native objects after the layer is set up: the raw level string can
+    // be compressed or absent in the constructor, but the objects already exist.
+    m_effectObjects.clear();
+    if (!m_layer || !m_layer->m_objects) return;
+    for (auto object : CCArrayExt<GameObject*>(m_layer->m_objects)) {
+        const int id = object->m_objectID;
         if (id != 35 && id != 36 && id != 67 && id != 84 && id != 140 &&
             id != 141 && id != 1022 && id != 1330 && id != 1333) continue;
-        try {
-            m_effectObjects.push_back({id, std::stof(object[2]), std::stof(object[3])});
-        } catch (...) {}
+        m_effectObjects.push_back({id, object->getPositionX(), object->getPositionY()});
     }
     std::sort(m_effectObjects.begin(), m_effectObjects.end(), [](auto const& a, auto const& b) {
         return a.x < b.x;
@@ -432,6 +423,7 @@ void GameSession::onSetup(PlayLayer* layer) {
     if (!m_layer) m_layer = layer;
     sessions[layer] = this;
     m_ready = true;
+    prepareEffectObjects();
 }
 
 void GameSession::quiesce() {
@@ -558,14 +550,15 @@ Observation GameSession::observe() const {
     auto p = layer->m_player1;
     result.alive = !m_dead && !p->m_isDead;
     result.complete = m_complete;
+    result.x = p->getPositionX();
+    result.y = p->getPositionY();
     result.progress = m_complete ? 100.f : std::clamp(layer->getCurrentPercent(), 0.f, 99.9f);
     if (!m_complete && layer->m_isPlatformer && layer->m_levelLength > 1.f) {
         // Platformer has no native percent bar; drive the search by distance.
+        // x must be assigned before this formula, not after it.
         result.progress = std::clamp(static_cast<float>(result.x) /
             layer->m_levelLength * 100.f, 0.f, 99.9f);
     }
-    result.x = p->getPositionX();
-    result.y = p->getPositionY();
     result.vx = p->m_platformerXVelocity;
     result.vy = p->m_yVelocity;
     result.mode = playerMode(p);
@@ -633,8 +626,10 @@ Observation GameSession::step(std::uint8_t mask) {
             m_layer->m_started, m_layer->m_playerDied);
         m_error = "The simulation did not advance exactly one physics tick.";
         m_dead = true;
+        if (++m_simFailures >= 8) m_fatal = m_error;
     } else {
         ++m_tick;
+        m_simFailures = 0;
     }
     return observe();
 }
@@ -643,6 +638,7 @@ void GameSession::beforePhysicsTick(float dt, bool half, bool last) {
     if (!m_stepping) return;
     if (!isCompatiblePhysicsTick(dt, half, last)) {
         m_error = "This level changes the validated 240-Hz physics step.";
+        m_fatal = m_error;
         m_dead = true;
         return;
     }
@@ -781,7 +777,8 @@ void GameSession::onDeath(PlayerObject* player, GameObject* object) {
     m_layer->m_playerDied = true;
     if (player) player->m_isDead = true;
     m_lastDeath.valid = true;
-    m_lastDeath.tick = m_tick;
+    // step() increments m_tick after the update that caused this death.
+    m_lastDeath.tick = m_stepping ? m_tick + 1 : m_tick;
     if (player) {
         m_lastDeath.x = player->getPositionX();
         m_lastDeath.y = player->getPositionY();

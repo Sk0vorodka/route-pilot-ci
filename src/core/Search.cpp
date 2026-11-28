@@ -183,13 +183,15 @@ public:
         const auto startTicks = stats_.simulatedTicks;
         try {
             while (active(status_)) {
+                // A verified route is a solution even when the wall clock ran
+                // out during the same slice; never discard it as over-budget.
+                if (verified_) {
+                    finish(SearchStatus::Solved);
+                    break;
+                }
                 const Milliseconds elapsed = Clock::now() - start;
                 if (spent_ + elapsed >= settings_.maxWallTime) {
                     finish(SearchStatus::BudgetExceeded);
-                    break;
-                }
-                if (verified_) {
-                    finish(SearchStatus::Solved);
                     break;
                 }
                 if (elapsed >= slice || stats_.simulatedTicks - startTicks >= tickBudget) {
@@ -493,6 +495,7 @@ private:
         const std::array<std::uint32_t, 8> durations{1, 2, 4, 8, 16, 32, 64, 128};
         for (std::size_t candidate = 0; candidate < 256 &&
              repairQueue_.size() < std::min<std::size_t>(settings_.maxRepairAttempts, 512); ++candidate) {
+            if (repairQueueFull()) return;
             auto frames = repairFrames_;
             const auto changes = 2 + candidate % 3;
             for (std::size_t change = 0; change < changes; ++change) {
@@ -561,6 +564,10 @@ private:
         stats_.repairQueueSize = repairQueue_.size() - repairQueueIndex_;
     }
 
+    bool repairQueueFull() const {
+        return repairQueue_.size() >= std::min<std::size_t>(settings_.maxRepairAttempts, 512);
+    }
+
     void generateRepairs() {
         // Anchor on the exact native contact when it was observed; the static
         // proximity window is only a coarse fallback.
@@ -571,6 +578,7 @@ private:
             for (std::uint32_t lead : {1u, 2u, 4u, 8u, 16u}) {
                 const auto start = anchor > lead + 1 ? anchor - lead - 1 : 0;
                 const auto end = std::min(repairBestTick_, anchor + 1);
+                if (repairQueueFull()) return;
                 auto frames = repairFrames_;
                 for (auto i = start; i < end; ++i) frames[i] = 1;
                 if (start > 0 && frames[start - 1] == 1) frames[start - 1] = 0;
@@ -583,6 +591,7 @@ private:
                 if (anchor <= lead + 1) continue;
                 for (std::uint32_t length : {1u, 3u}) {
                     const auto start = anchor - lead - 1;
+                    if (repairQueueFull()) return;
                     auto frames = repairFrames_;
                     if (start > 0) frames[start - 1] = 0;
                     for (auto i = start; i < start + length && i < frames.size(); ++i) {
@@ -606,6 +615,7 @@ private:
             if (offset >= repairBestTick_) continue;
             const auto start = repairBestTick_ - offset - 1;
             for (std::size_t maskIndex = 0; maskIndex < maskCount_; ++maskIndex) {
+                if (repairQueueFull()) return;
                 const auto mask = masks_[maskIndex];
                 for (auto duration : durations) {
                     auto frames = repairFrames_;
@@ -668,11 +678,11 @@ private:
     }
 
     void repairStep() {
-        if (!canStep()) return;
         if (repairTick_ >= settings_.maxRunTicks) {
             beginNextRepair();
             return;
         }
+        if (!canStep()) return;
         if (last_.mode != repairLastMode_) {
             repairFlightAnchorY_ = static_cast<float>(last_.y);
             repairLastMode_ = last_.mode;
@@ -809,12 +819,12 @@ private:
     }
 
     void hillStep() {
-        if (!canStep()) return;
         if (hillCandidateStep_ >= hillInputs_.size() ||
             hillBaseTick_ + hillCandidateStep_ >= settings_.maxRunTicks) {
             finishHillCandidate();
             return;
         }
+        if (!canStep()) return;
         last_ = sim_.step(hillInputs_[hillCandidateStep_]);
         ++hillCandidateStep_;
         updateProgress();
@@ -852,6 +862,8 @@ private:
     }
 
     void beginRouteValidation(Route route) {
+        candidateEmpty_ = false;
+        validatingHill_ = true;
         route_ = std::move(route);
         routeBytes_ = route_.capacity() * sizeof(Action);
         if (!memory_.fits(routeBytes_)) {
@@ -872,7 +884,7 @@ private:
             return;
         }
         if (hillWinnerSteps_) {
-            const auto commit = hillWinnerSteps_ * 2 / 3;
+            const auto commit = std::max<std::size_t>(1, hillWinnerSteps_ * 2 / 3);
             appendHillRoute(commit);
             hillBaseTick_ += commit;
             hillTrueBest_ = std::max(hillTrueBest_, hillBaseTick_);
@@ -1277,6 +1289,7 @@ private:
     void beginReplay(std::shared_ptr<Trace> trace, std::uint8_t mask, std::uint32_t ticks) {
         // Validation resets the simulator, but untried parent masks still need
         // their snapshot or trace after a rejected candidate.
+        validatingHill_ = false;
         candidateEmpty_ = ticks == 0 && !trace;
         working_->prefix.clear();
         prefixLink_ = nullptr;
@@ -1343,8 +1356,32 @@ private:
         nextMask();
     }
 
+    void fallbackToBeam() {
+        // A rejected hill-climb candidate has no beam parent to resume from.
+        // Restart the ordinary beam cleanly instead of restoring empty state.
+        Route{}.swap(route_);
+        memory_.remove(routeBytes_);
+        routeBytes_ = 0;
+        replayIndex_ = 0;
+        replayTicks_ = 0;
+        verified_ = false;
+        hillDisabled_ = true;
+        releaseHillSnapshot();
+        status_ = SearchStatus::Running;
+        phase_ = Phase::Ready; // Ready -> Reset -> Observe -> Root -> beam search
+    }
+
     void discardCandidate() {
         ++stats_.rejectedCandidates;
+        if (validatingHill_) {
+            validatingHill_ = false;
+            if (failureLimitReached()) {
+                finish(SearchStatus::ValidationFailed);
+            } else {
+                fallbackToBeam();
+            }
+            return;
+        }
         if (candidateEmpty_ || failureLimitReached()) {
             finish(SearchStatus::ValidationFailed);
             return;
@@ -1426,6 +1463,7 @@ private:
     std::uint32_t prefixTicks_ = 0;
     bool parentSlot_ = false;
     bool candidateEmpty_ = false;
+    bool validatingHill_ = false;
     Route repairCandidate_;
     Route repairTail_;
     std::vector<Route> repairQueue_;

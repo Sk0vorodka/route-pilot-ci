@@ -18,4 +18,6 @@ windows-geode:
   artifacts:
     paths:
       - artifacts/
+    reports:
+      junit: build/test-results/search.xml
     expire_in: 1 week

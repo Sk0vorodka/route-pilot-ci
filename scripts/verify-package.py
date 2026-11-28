@@ -31,7 +31,8 @@ def check(path):
             assert not any(part in name.lower() for part in [".env", "token", "credential", "github_cli", "private/"]), "Unexpected private file"
             data = package.read(name)
             assert b"CCIPAT_" not in data, "Credential marker in archive"
-        print(f"PASS: {metadata['id']} {metadata['version']}, Windows x64 / Android arm64, Geode 6.0.0")
+        platform = "Android arm64" if binaries[0].endswith(".so") else "Windows x64"
+        print(f"PASS: {metadata['id']} {metadata['version']}, {platform}, Geode 6.0.0")
         print(f"Binary: {binaries[0]}, {len(binary):,} bytes")
     print(f"SHA256: {hashlib.sha256(Path(path).read_bytes()).hexdigest()}")
 

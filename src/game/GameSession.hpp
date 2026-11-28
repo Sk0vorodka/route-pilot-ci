@@ -37,7 +37,7 @@ public:
 
     PlayLayer* layer() const { return m_layer; }
     GJGameLevel* level() const { return m_level; }
-    std::string const& error() const { return m_error; }
+    std::string const& error() const { return m_fatal.empty() ? m_error : m_fatal; }
     std::uint64_t seed() const { return m_seed; }
     void setSeed(std::uint64_t seed) { m_seed = seed; }
     std::uint32_t tick() const { return m_tick; }
@@ -74,6 +74,10 @@ private:
     // The isolated host is never a page or a replay's owning node.
     geode::Ref<cocos2d::CCNode> m_host;
     std::string m_error;
+    // reset()/restore() clear m_error for ordinary retries, but a repeatedly
+    // failing simulation must stay visible to the popup as a fatal error.
+    std::string m_fatal;
+    std::uint32_t m_simFailures = 0;
     std::uint64_t m_seed = 0x7152719u;
     std::uint32_t m_tick = 0;
     std::uint8_t m_held = 0;

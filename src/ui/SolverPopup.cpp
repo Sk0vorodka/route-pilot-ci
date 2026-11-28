@@ -188,6 +188,7 @@ void SolverPopup::beginAttempt(bool tryCache) {
     m_tryCache = tryCache && m_cacheRoutes;
     m_fingerprint = levelFingerprint(m_level);
     m_stats = {};
+    m_recordRetries = 0;
     m_warmupFrames = 3; // Let the window finish painting before long bursts.
     m_started = Clock::now();
     m_deadline = m_started + m_timeLimit;
@@ -455,6 +456,11 @@ void SolverPopup::pumpCachedRoute() {
         status = m_cursor.step(*m_session, m_cached->actions);
         ++m_stats.simulatedTicks;
         m_stats.bestProgress = std::max(m_stats.bestProgress, observedPercent(m_cursor.observation()));
+    }
+    if (!m_session->error().empty()) {
+        m_cached.reset();
+        finish(Phase::Error, m_session->error().c_str());
+        return; // the cached route stays on disk: this is not a proven mismatch
     }
     if (status == ValidationCursor::Status::Complete) {
         acceptRoute(std::move(*m_cached), true);
