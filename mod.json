@@ -44,6 +44,12 @@
             "name": "Remember verified routes",
             "default": true
         },
+        "debug-overlay": {
+            "type": "bool",
+            "name": "Debug overlay",
+            "description": "During native autoplay draw the studied trajectory, expected position and hazard hitboxes.",
+            "default": false
+        },
         "save-records": {
             "type": "bool",
             "name": "Save records during autoplay",

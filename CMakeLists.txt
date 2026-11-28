@@ -50,6 +50,7 @@ add_library(RoutePilot SHARED
     src/main.cpp
     src/game/GameSession.cpp
     src/game/Autopilot.cpp
+    src/game/DebugOverlay.cpp
     src/game/Hooks.cpp
     src/replay/RouteStore.cpp
     src/replay/ReplayLayer.cpp

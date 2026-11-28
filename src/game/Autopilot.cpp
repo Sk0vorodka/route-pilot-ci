@@ -1,5 +1,6 @@
 #include "Autopilot.hpp"
 #include "GameSession.hpp"
+#include "DebugOverlay.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/PlayerObject.hpp>
@@ -30,6 +31,7 @@ namespace {
         SubstepAccumulator substeps; // One route tick per physics substep.
         bool resetSeen = false;
         bool divergenceLogged = false;
+        DebugOverlay* overlay = nullptr; // Owned by the native object layer.
     };
     // Explicitly cleared by the pre-purge hook, never from DLL teardown.
     auto& s_page = *new Ref<LevelInfoLayer>;
@@ -71,6 +73,10 @@ namespace {
     void stop(char const* reason, bool invalidate) {
         if (!s_controller) return;
         auto& controller = *s_controller;
+        if (controller.overlay) {
+            controller.overlay->detach();
+            controller.overlay = nullptr;
+        }
         applyMask(controller, 0, true);
         controller.layer->m_queuedButtons.clear();
         log::info("Native autopilot stopped at tick {}: {}", controller.cursor.tick(), reason);
@@ -270,6 +276,11 @@ void autopilotBeforeTick(GJBaseGameLayer* base, float dt, bool half, bool last) 
         layer->m_queuedButtons.clear(); // Scope strictly to this real controller.
         applyMask(controller, *mask);
         controller.phase = Phase::Running;
+        if (!controller.overlay && Mod::get()->getSettingValue<bool>("debug-overlay")) {
+            controller.overlay = DebugOverlay::attach(layer,
+                controller.prepared.pathX, controller.prepared.pathY);
+        }
+        if (controller.overlay) controller.overlay->setTick(controller.cursor.tick());
         // Compare the real position with the study's trajectory: index t holds
         // the expected position after t route ticks, i.e. exactly now.
         if (auto player = layer->m_player1) {
@@ -286,6 +297,12 @@ void autopilotBeforeTick(GJBaseGameLayer* base, float dt, bool half, bool last) 
                     controller.divergenceLogged = true;
                     log::warn("Route divergence at tick {}: expected ({:.1f}, {:.1f}), actual ({:.1f}, {:.1f}), dx {:.1f} dy {:.1f}.",
                         tick, expectedX, expectedY, actualX, actualY, dx, dy);
+                }
+                // Desync insurance: never keep driving a route the real run no
+                // longer follows. Invalidate it so the next study re-searches.
+                if (std::fabs(dx) > 8.f || std::fabs(dy) > 8.f) {
+                    stop("route diverged from the studied trajectory; cached route invalidated", true);
+                    return;
                 }
             }
             if (controller.traces++ < 3) {
@@ -322,6 +339,10 @@ void autopilotCompleted(PlayLayer* layer) {
     auto& controller = *s_controller;
     applyMask(controller, 0, true);
     layer->m_queuedButtons.clear();
+    if (controller.overlay) {
+        controller.overlay->detach();
+        controller.overlay = nullptr;
+    }
     controller.phase = Phase::Complete;
     log::info("Native completion at route tick {}; native end animation/statistics remain enabled", controller.cursor.tick());
 }
