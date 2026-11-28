@@ -74,6 +74,7 @@ struct SearchSettings {
     bool prefixReplay = false; // Reconstruct branches from reset; no snapshots.
     bool deathGuidance = true; // Prioritize surviving siblings near a failed branch.
     bool repairWarmStart = false; // Try local press/release repairs around each new death first.
+    Route seedRoute = {}; // Desync recovery: validate and locally repair this route first.
     bool hillClimb = true; // Snapshot-assisted stochastic fallback for long routes.
     std::size_t maxRepairAttempts = 4096; // Total attempts; queued candidates are capped separately.
     std::vector<std::uint32_t> actionTicks = {1, 2, 4, 8, 16, 32};

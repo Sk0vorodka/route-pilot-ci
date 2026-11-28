@@ -165,7 +165,9 @@ public:
                 } else {
                     repairReservedBytes_ = reserve;
                     memory_.add(repairReservedBytes_);
-                    repairCandidate_ = {};
+                    // A desynced route enters the same repair pipeline as an
+                    // internal candidate: its first death seeds local edits.
+                    repairCandidate_ = settings_.seedRoute;
                     stats_.repairActive = true;
                     phase_ = Phase::RepairReset;
                 }

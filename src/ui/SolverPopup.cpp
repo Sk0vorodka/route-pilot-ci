@@ -306,10 +306,11 @@ void SolverPopup::startSearch(char const* detail) {
     startBeamSearch(detail);
 }
 
-void SolverPopup::startBeamSearch(char const* detail) {
+void SolverPopup::startBeamSearch(char const* detail, Route seed) {
     SearchSettings settings;
     settings.prefixReplay = true;
     settings.repairWarmStart = true;
+    settings.seedRoute = std::move(seed);
     // Longer holds cover straight-fly segments with fewer snapshot operations.
     settings.actionTicks.push_back(64);
     auto layer = m_session->layer();
@@ -482,10 +483,11 @@ void SolverPopup::pumpRecording() {
         m_candidate.reset();
         finishRoute(std::move(route), false);
     } else if (status == ValidationCursor::Status::Mismatch) {
+        auto seed = m_candidate->actions;
         m_candidate.reset();
         if (m_recordRetries++ < 1) {
-            log::warn("Route Pilot: verified route desynced on recording; restarting the search.");
-            startBeamSearch("The verified route desynced. Searching for a stable route.");
+            log::warn("Route Pilot: verified route desynced on recording; repairing it locally.");
+            startBeamSearch("The verified route desynced. Repairing it around the mismatch.", std::move(seed));
         } else {
             finish(Phase::Error, "The verified route did not replay cleanly.");
         }

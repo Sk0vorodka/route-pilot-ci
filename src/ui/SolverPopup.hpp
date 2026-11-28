@@ -37,7 +37,7 @@ private:
     void beginAttempt(bool tryCache);
     void pumpLoading();
     void startSearch(char const* detail);
-    void startBeamSearch(char const* detail);
+    void startBeamSearch(char const* detail, Route seed = {});
     void pumpHold();
     void pumpSearch();
     void pumpCachedRoute();
