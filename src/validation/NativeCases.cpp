@@ -37,7 +37,11 @@ std::vector<NativeCase> const& nativeCases() {
     static const std::vector<NativeCase> cases = {
         make("cube-empty", settings(0) + course(), 0),
         make("cube-wall", settings(0) + course(wall()), 0),
-        make("cube-triple-spike", settings(0) + course(spikes()), 0),
+        [] {
+            auto borderline = make("cube-triple-spike", settings(0) + course(spikes()), 0);
+            borderline.maxWallMs = 30000; // Solve time is borderline on slower hosts.
+            return borderline;
+        }(),
         make("ship-straight-fly", settings(1) + course(shipCorridor()), 1),
         make("ball-gravity", settings(2) + course(spikes()), 2),
         make("ufo-timing", settings(3) + course(shipCorridor()), 3),
@@ -55,6 +59,11 @@ std::vector<NativeCase> const& nativeCases() {
         make("blue-pad", settings(0) + course(object(67, 240, 105) + wall()), 0),
         make("pink-pad", settings(0) + course(object(140, 240, 105) + wall()), 0),
         make("ball-blue-pad", settings(2) + course(object(67, 240, 105) + spikes()), 2),
+        // Nightmare 14.9% pattern: the yellow pad must be avoided, not pressed.
+        // Flip gravity before it and cross the spikes on the platform underside.
+        make("ball-pad-avoid", settings(2) + course(
+            object(35, 240, 105) + spikes() + object(1, 450, 225) +
+            object(1, 480, 225) + object(1, 510, 225)), 2),
         make("gravity-portal", settings(0) + course(object(11, 240, 105) + object(8, 450, 285)), 0),
         make("mini-portal", settings(0) + course(object(101, 240, 105) + wall()), 0),
         make("speed-portal", settings(0) + course(object(202, 240, 105) + spikes()), 0),

@@ -270,7 +270,11 @@ void GameSession::scanHazardsAhead() {
     m_hazardScanX = px;
     bool added = false;
     for (auto object : CCArrayExt<GameObject*>(m_layer->m_objects)) {
-        if (object->m_objectType != GameObjectType::Hazard) continue;
+        // Flying-mode corridor safety needs walls too, not just lethal objects:
+        // a narrow passage between solids is invisible to a hazard-only scan.
+        if (object->m_objectType != GameObjectType::Hazard &&
+            object->m_objectType != GameObjectType::Solid &&
+            object->m_objectType != GameObjectType::Slope) continue;
         const auto ox = object->getPositionX();
         if (ox < px - 150.f || ox > px + 1200.f) continue;
         auto const& rect = object->getObjectRect();
@@ -564,6 +568,8 @@ Observation GameSession::observe() const {
     result.dual = layer->m_gameState.m_isDualMode;
     result.ringNear = p->m_touchedRing;
     result.padNear = p->m_touchedPad;
+    result.ringTouch = p->m_touchedRing;
+    result.padTouch = p->m_touchedPad;
     updateEffectProximity(result);
     result.hazardDist = hazardDistance(static_cast<float>(result.x), static_cast<float>(result.y));
     if (!result.alive && m_lastDeath.valid && m_lastDeath.tick == m_tick) {
@@ -579,6 +585,8 @@ Observation GameSession::observe() const {
         result.vy2 = p2->m_yVelocity;
         result.ringNear = result.ringNear || p2->m_touchedRing;
         result.padNear = result.padNear || p2->m_touchedPad;
+        result.ringTouch = result.ringTouch || p2->m_touchedRing;
+        result.padTouch = result.padTouch || p2->m_touchedPad;
     }
     std::uint64_t key = layer->m_randomSeed;
     mix(key, m_tick);

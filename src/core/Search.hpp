@@ -19,6 +19,8 @@ struct Observation {
     bool grounded = false;
     bool ringNear = false; // A ring is in activation range; try interaction first.
     bool padNear = false; // A pad is in activation range; try its trajectory first.
+    bool ringTouch = false; // Native m_touchedRing this tick: exact contact anchor.
+    bool padTouch = false; // Native m_touchedPad this tick: exact contact anchor.
     float hazardDist = 1000.f; // Nearest hazard distance, for flying-mode safety ordering.
     std::uint32_t deathTick = 0; // Exact native tick of this step's death, if reported.
     int killerId = -1; // Object ID that killed the player on this step, if known.

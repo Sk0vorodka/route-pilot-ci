@@ -537,6 +537,7 @@ private:
         repairOffset_ = 0;
         repairTick_ = 0;
         repairContactTick_ = 0;
+        repairTouchTick_ = 0;
         repairStagnationTicks_ = 0;
         repairAttemptBestProgress_ = -1.f;
         repairAttemptBestX_ = -std::numeric_limits<double>::infinity();
@@ -555,17 +556,35 @@ private:
     }
 
     void generateRepairs() {
-        if (repairContactTick_ > 1 && repairBestTick_ > 1) {
+        // Anchor on the exact native contact when it was observed; the static
+        // proximity window is only a coarse fallback.
+        const auto anchor = repairTouchTick_ ? repairTouchTick_ : repairContactTick_;
+        if (anchor > 1 && repairBestTick_ > 1) {
             // A failed attempt proved where an orb/pad was touched. Put a real
             // button edge before that contact instead of trying it too late.
             for (std::uint32_t lead : {1u, 2u, 4u, 8u, 16u}) {
-                const auto start = repairContactTick_ > lead + 1
-                    ? repairContactTick_ - lead - 1 : 0;
-                const auto end = std::min(repairBestTick_, repairContactTick_ + 1);
+                const auto start = anchor > lead + 1 ? anchor - lead - 1 : 0;
+                const auto end = std::min(repairBestTick_, anchor + 1);
                 auto frames = repairFrames_;
                 for (auto i = start; i < end; ++i) frames[i] = 1;
                 if (start > 0 && frames[start - 1] == 1) frames[start - 1] = 0;
                 enqueueRepair(compress(frames));
+            }
+            // Avoidance pulses: some pads/orbs must NOT be touched at all (a
+            // yellow pad that launches into spikes). A short gravity flip well
+            // before contact lets the trajectory clear the object completely.
+            for (std::uint32_t lead : {4u, 8u, 12u, 16u, 24u, 32u, 48u, 64u}) {
+                if (anchor <= lead + 1) continue;
+                for (std::uint32_t length : {1u, 3u}) {
+                    const auto start = anchor - lead - 1;
+                    auto frames = repairFrames_;
+                    if (start > 0) frames[start - 1] = 0;
+                    for (auto i = start; i < start + length && i < frames.size(); ++i) {
+                        frames[i] = 1;
+                    }
+                    if (start + length < frames.size()) frames[start + length] = 0;
+                    enqueueRepair(compress(frames));
+                }
             }
         }
         // Start with the usual jump lead, then widen the window. Offset zero
@@ -663,6 +682,9 @@ private:
         ++repairTick_;
         if (!repairContactTick_ && (last_.ringNear || last_.padNear)) {
             repairContactTick_ = repairTick_;
+        }
+        if (!repairTouchTick_ && (last_.ringTouch || last_.padTouch)) {
+            repairTouchTick_ = repairTick_;
         }
         if (repairIndex_ < repairCandidate_.size() &&
             ++repairOffset_ == repairCandidate_[repairIndex_].ticks) {
@@ -1409,6 +1431,7 @@ private:
     std::size_t repairAttempts_ = 0;
     std::uint32_t repairMultiRound_ = 0;
     std::uint32_t repairContactTick_ = 0;
+    std::uint32_t repairTouchTick_ = 0;
     std::uint32_t repairOffset_ = 0;
     std::uint32_t repairTick_ = 0;
     std::uint32_t repairBestTick_ = 0;
