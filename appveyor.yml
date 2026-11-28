@@ -1,0 +1,17 @@
+version: 1.0.{build}
+image: Visual Studio 2022
+
+# The build is driven entirely by the pinned PowerShell script.
+build: off
+test: off
+
+cache:
+  - C:\route-pilot-tools -> appveyor.yml
+
+build_script:
+  - ps: ./scripts/ci-build.ps1 -PrepareOnly
+  - ps: ./scripts/ci-build.ps1
+
+artifacts:
+  - path: artifacts/
+    name: route-pilot
