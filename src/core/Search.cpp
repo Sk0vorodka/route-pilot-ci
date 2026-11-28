@@ -220,6 +220,12 @@ public:
         static const Route empty;
         return status_ == SearchStatus::Solved ? route_ : empty;
     }
+    Route bestRoute() const {
+        std::uint32_t hillTicks = 0;
+        for (auto const& action : hillBest_) hillTicks += action.ticks;
+        if (hillTicks > repairBestTick_) return hillBest_;
+        return repairFrames_.empty() ? Route{} : compress(repairFrames_);
+    }
 
 private:
     using Frontier = std::pmr::list<Node>;
@@ -1490,5 +1496,6 @@ void Search::cancel() { impl_->cancel(); }
 SearchStatus Search::status() const noexcept { return impl_->status(); }
 SearchStats const& Search::stats() const noexcept { return impl_->stats(); }
 Route const& Search::solution() const noexcept { return impl_->solution(); }
+Route Search::bestRoute() const { return impl_->bestRoute(); }
 
 } // namespace pilot

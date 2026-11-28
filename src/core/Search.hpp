@@ -130,6 +130,9 @@ public:
     // Published only in Solved, after a fresh reset and a full replay.
     // An empty route is valid if both resets report completion at tick zero.
     [[nodiscard]] Route const& solution() const noexcept;
+    // Best surviving prefix found so far (may be empty). Lets the caller
+    // continue in chunks instead of restarting from scratch after a budget stop.
+    [[nodiscard]] Route bestRoute() const;
 
 private:
     class Impl;

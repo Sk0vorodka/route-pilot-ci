@@ -286,15 +286,18 @@ void SolverPopup::startSearch(char const* detail) {
     m_session->releaseInputs();
     m_session->setSeed(m_seed);
     m_stats = {};
+    m_chunkBest = 0.f;
+    m_chunkRestarts = 0;
 
     // Cheap heuristic first: many structures are solved by simply holding the
-    // button (the cube auto-jumps on landing). It is only a warm-start; the
-    // death-guided beam search remains available after any mismatch.
-    if (!m_session->layer()->m_isPlatformer && !m_session->level()->m_twoPlayerMode) {
+    // button (the cube auto-jumps on landing), or by driving right in a
+    // platformer. It is only a warm-start; the beam search remains available.
+    if (!m_session->level()->m_twoPlayerMode) {
         SavedRoute hold;
         hold.seed = m_seed;
         hold.fingerprint = m_fingerprint;
-        hold.actions = {{1, 3000}}; // hold jump for up to 12.5 s of gameplay
+        const auto mask = static_cast<std::uint8_t>(m_session->layer()->m_isPlatformer ? 4 : 1);
+        hold.actions = {{mask, 3000}}; // hold jump/right for up to 12.5 s of gameplay
         hold.ticks = 3000;
         m_candidate.emplace(std::move(hold));
         if (m_cursor.reset(*m_session, *m_candidate)) {
@@ -413,9 +416,24 @@ void SolverPopup::pumpSearch() {
         case SearchStatus::Exhausted:
             finish(Phase::Limit, "The search ran out of candidates. Try a different seed.");
             break;
-        case SearchStatus::BudgetExceeded:
-            finish(Phase::Limit, "The search reached its time, tick, or memory limit.");
+        case SearchStatus::BudgetExceeded: {
+            // Chunked solving: a budget stop is not the end if the search made
+            // progress. Continue from the best surviving prefix with a fresh
+            // local budget instead of restarting the whole level blindly.
+            auto seed = m_search->bestRoute();
+            const auto best = m_search->stats().bestProgress;
+            if (!seed.empty() && best > m_chunkBest + 0.25f &&
+                m_chunkRestarts < 12 && Clock::now() < m_deadline) {
+                ++m_chunkRestarts;
+                m_chunkBest = best;
+                log::info("Route Pilot: chunk {} — continuing from the best prefix ({:.1f}%).",
+                    m_chunkRestarts, best);
+                startBeamSearch("Continuing from the best section found so far.", std::move(seed));
+            } else {
+                finish(Phase::Limit, "The search reached its time, tick, or memory limit.");
+            }
             break;
+        }
         case SearchStatus::ValidationFailed:
             finish(Phase::Error, "Normal replay is inconsistent. The route was not accepted.");
             break;

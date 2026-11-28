@@ -559,6 +559,11 @@ Observation GameSession::observe() const {
     result.alive = !m_dead && !p->m_isDead;
     result.complete = m_complete;
     result.progress = m_complete ? 100.f : std::clamp(layer->getCurrentPercent(), 0.f, 99.9f);
+    if (!m_complete && layer->m_isPlatformer && layer->m_levelLength > 1.f) {
+        // Platformer has no native percent bar; drive the search by distance.
+        result.progress = std::clamp(static_cast<float>(result.x) /
+            layer->m_levelLength * 100.f, 0.f, 99.9f);
+    }
     result.x = p->getPositionX();
     result.y = p->getPositionY();
     result.vx = p->m_platformerXVelocity;

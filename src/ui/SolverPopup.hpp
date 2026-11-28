@@ -67,6 +67,8 @@ private:
     std::chrono::seconds m_timeLimit{180};
     std::size_t m_frontierSize = 256;
     int m_recordRetries = 0;
+    float m_chunkBest = 0.f;
+    int m_chunkRestarts = 0;
     std::uint32_t m_warmupFrames = 0;
     std::uint64_t m_seed = 0x7152719u;
     std::string m_fingerprint;
