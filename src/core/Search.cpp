@@ -600,7 +600,7 @@ private:
             const bool nearPad = last_.nextPadX > 0.f && std::abs(last_.nextPadX - last_.x) < 120.f;
             if (nearPad) {
                 for (std::uint32_t units : {10u, 20u, 40u, 60u, 90u, 120u, 160u}) {
-                    const auto lead = static_cast<std::uint32_t>(std::max(1.0, units / std::max(0.5, repairSpeedX_));
+                    const auto lead = static_cast<std::uint32_t>(std::max<double>(1.0, units / std::max<double>(0.5, repairSpeedX_)));
                     if (deathAnchor <= lead + 1) continue;
                     for (std::uint32_t length : {1u, 3u}) {
                         const auto start = deathAnchor - lead - 1;
@@ -729,8 +729,9 @@ private:
         // Measure horizontal speed so effect-anchored repairs can convert
         // "N units before the pad" into exact ticks on any speed portal.
         if ((repairTick_ & 15u) == 0 && repairTick_ > repairPrevTick_) {
-            repairSpeedX_ = std::max(0.5f, static_cast<float>((last_.x - repairPrevX_) /
-                (repairTick_ - repairPrevTick_));
+            const auto dx = last_.x - repairPrevX_;
+            const auto dt = repairTick_ - repairPrevTick_;
+            repairSpeedX_ = std::max(0.5f, static_cast<float>(dx / dt));
             repairPrevTick_ = repairTick_;
             repairPrevX_ = last_.x;
         }
