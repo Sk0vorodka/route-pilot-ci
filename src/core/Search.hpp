@@ -52,6 +52,9 @@ public:
     // steps/restores in this search. Return null on failure.
     virtual std::shared_ptr<Snapshot> capture() = 0;
     virtual bool restore(std::shared_ptr<Snapshot> const&) = 0;
+    // Optional: clear a recoverable adapter error after a rejected snapshot,
+    // so the caller can fall back to full-prefix replay instead of aborting.
+    virtual void clearError() {}
     // Apply the full hold mask for exactly one deterministic engine tick.
     // Bits 0..5: jump1, left1, right1, jump2, left2, right2.
     virtual Observation step(std::uint8_t mask) = 0;

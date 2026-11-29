@@ -28,6 +28,7 @@ public:
     Observation observe() const override;
     std::shared_ptr<Snapshot> capture() override;
     bool restore(std::shared_ptr<Snapshot> const& snapshot) override;
+    void clearError() override { m_error.clear(); }
     Observation step(std::uint8_t mask) override;
     void setPresentation(bool visible);
     void releaseInputs();

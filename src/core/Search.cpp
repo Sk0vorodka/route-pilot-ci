@@ -253,13 +253,44 @@ private:
 
     bool work() {
         switch (phase_) {
-        case Phase::RepairReset:
+        case Phase::RepairReset: {
+            // Fast path: evaluate this candidate from a snapshot near the death
+            // instead of replaying thousands of ticks from the start. Every
+            // fast-path improvement is confirmed by a full replay afterwards.
+            const bool canFast = !repairConfirmFullReplay_ && !repairSnapshotsDisabled_ &&
+                repairBaseSnapshot_ && repairBaseHistory_ == repairHash(compress(repairFrames_)) &&
+                repairBaseTick_ > 0 && repairBaseTick_ < repairBestTick_ &&
+                repairBestTick_ - repairBaseTick_ <= 512 && candidateSharesPrefix(repairBaseTick_);
+            if (canFast) {
+                if (sim_.restore(repairBaseSnapshot_)) {
+                    repairUsedSnapshot_ = true;
+                    repairTick_ = repairBaseTick_;
+                    repairIndex_ = 0;
+                    repairOffset_ = 0;
+                    while (repairIndex_ < repairCandidate_.size() &&
+                           repairOffset_ + repairCandidate_[repairIndex_].ticks <= repairBaseTick_) {
+                        repairOffset_ += repairCandidate_[repairIndex_].ticks;
+                        ++repairIndex_;
+                    }
+                    if (repairIndex_ < repairCandidate_.size()) {
+                        repairOffset_ = repairBaseTick_ - repairOffset_;
+                    }
+                    phase_ = Phase::RepairObserve;
+                    break;
+                }
+                // A failed native restore is not a candidate failure: stop
+                // trusting snapshots on this level and use full replays.
+                sim_.clearError();
+                repairSnapshotsDisabled_ = true;
+            }
+            repairUsedSnapshot_ = false;
             if (!sim_.reset()) {
                 finish(SearchStatus::SimulatorError);
             } else {
                 phase_ = Phase::RepairObserve;
             }
             break;
+        }
         case Phase::RepairObserve:
             last_ = sim_.observe();
             updateProgress();
@@ -529,6 +560,7 @@ private:
             repairAttempts_ >= settings_.maxRepairAttempts || repairBestTick_ > 8192) {
             // The bounded local strategy did not solve this level. Leave its
             // temporary routes behind and continue with the ordinary beam.
+            releaseRepairBaseSnapshot();
             repairQueue_.clear();
             repairAttempted_.clear();
             repairCandidate_.clear();
@@ -593,6 +625,9 @@ private:
 
     void enqueueRepair(Route candidate) {
         if (repairQueue_.size() >= std::min<std::size_t>(settings_.maxRepairAttempts, 192)) return;
+        // Half of the general family is a no-op when the base frames already
+        // hold that mask: never pay a full replay for the unchanged baseline.
+        if (!repairFrames_.empty() && repairHash(candidate) == repairBaseHash_) return;
         if (candidate.empty() || candidate == repairCandidate_ ||
             repairAttempted_.contains(repairHash(candidate)) ||
             std::find(repairQueue_.begin() + repairQueueIndex_, repairQueue_.end(), candidate) != repairQueue_.end()) {
@@ -633,23 +668,21 @@ private:
         // nearest first. Timing windows are only a few ticks wide, and at 1x
         // speed one tick is ~1.3 units, so this spans ~125 units.
         const auto reach = std::min<std::uint32_t>(death > 1 ? death - 1 : 0, 96u);
+        // A ball flip pressed in mid-air is buffered until landing, so most
+        // per-tick variants have the same physical outcome. Sample the window
+        // coarsely instead of paying a full replay for every tick.
         if (settings_.seedRoute.empty()) {
-            for (std::uint32_t back = 1; back <= reach; ++back) {
+            for (std::uint32_t back : {1u, 2u, 3u, 4u, 6u, 8u, 12u, 16u, 24u, 32u, 48u, 64u, 96u}) {
+                if (back > reach) break;
                 if (repairQueueFull()) return;
                 enqueueEdge(death - back - 1, 1);
             }
             return;
         }
-        // A seeded search (next chunk or a desynced route) has already
-        // replayed the wide single-tick sweep at this death point: re-check
-        // only the near window, then offer two-tick edges, so the contact,
-        // pulse and general families still get queue slots.
-        const auto near = std::min<std::uint32_t>(reach, 48u);
-        for (std::uint32_t back = 1; back <= near; ++back) {
-            if (repairQueueFull()) return;
-            enqueueEdge(death - back - 1, 1);
-        }
-        for (std::uint32_t back = 1; back <= near; ++back) {
+        // A seeded search has already replayed the coarse sweep at this death:
+        // offer two-tick edges over the same window instead of repeating it.
+        for (std::uint32_t back : {1u, 2u, 3u, 4u, 6u, 8u, 12u, 16u, 24u, 32u, 48u, 64u, 96u}) {
+            if (back > reach) break;
             if (repairQueueFull()) return;
             enqueueEdge(death - back - 1, 2);
         }
@@ -756,6 +789,12 @@ private:
             settings_.onRepairProbe(probe);
         }
         if (last_.complete) {
+            if (repairUsedSnapshot_ && !repairConfirmFullReplay_) {
+                // A fast-path completion is only accepted after a full replay.
+                repairConfirmFullReplay_ = true;
+                phase_ = Phase::RepairReset;
+                return;
+            }
             solveRepair(std::move(history));
             return;
         }
@@ -763,12 +802,29 @@ private:
         const auto score = percent(last_.progress);
         const bool improved = score > repairBestProgress_ + .0001f ||
             (score >= repairBestProgress_ - .0001f && repairTick_ > repairBestTick_);
+        if (improved && repairUsedSnapshot_ && !repairConfirmFullReplay_) {
+            // Same confirmation rule for a fast-path improvement.
+            repairConfirmFullReplay_ = true;
+            phase_ = Phase::RepairReset;
+            return;
+        }
+        if (repairConfirmFullReplay_ && !improved) {
+            // The fast-path improvement did not survive a full replay: stop
+            // trusting snapshots on this level and move to the next candidate.
+            repairConfirmFullReplay_ = false;
+            repairSnapshotsDisabled_ = true;
+            beginNextRepair();
+            return;
+        }
+        repairConfirmFullReplay_ = false;
         if (improved) {
             repairBestProgress_ = score;
             repairBestTick_ = repairTick_;
             repairMultiRound_ = 0;
             stats_.repairBestTick = repairBestTick_;
             repairFrames_ = flatten(history);
+            repairBaseHash_ = repairHash(compress(repairFrames_));
+            releaseRepairBaseSnapshot();
             std::vector<Route> alternatives;
             for (auto i = repairQueueIndex_; i < repairQueue_.size(); ++i) {
                 alternatives.push_back(std::move(repairQueue_[i]));
@@ -829,6 +885,12 @@ private:
         }
         last_ = sim_.step(mask);
         ++repairTick_;
+        // One snapshot per best history, captured on the way through a full
+        // replay; later candidates in this round can start from it instead.
+        if (!repairUsedSnapshot_ && !repairSnapshotsDisabled_ && !repairBaseSnapshot_ &&
+            repairTick_ == repairSnapshotTick() && candidateSharesPrefix(repairSnapshotTick())) {
+            captureRepairSnapshot();
+        }
         // Measure horizontal speed so effect-anchored repairs can convert
         // "N units before the pad" into exact ticks on any speed portal.
         if ((repairTick_ & 15u) == 0 && repairTick_ > repairPrevTick_) {
@@ -882,6 +944,45 @@ private:
         hillDisabled_ = true;
         releaseHillSnapshot();
         phase_ = Phase::Ready;
+    }
+
+    std::uint32_t repairSnapshotTick() const {
+        return repairBestTick_ > 192 ? repairBestTick_ - 192 : 0;
+    }
+
+    bool candidateSharesPrefix(std::uint32_t ticks) const {
+        std::uint32_t tick = 0;
+        for (auto const& action : repairCandidate_) {
+            for (std::uint32_t i = 0; i < action.ticks; ++i, ++tick) {
+                if (tick >= ticks) return true;
+                if (tick >= repairFrames_.size() || repairFrames_[tick] != action.mask) return false;
+            }
+        }
+        return true;
+    }
+
+    void releaseRepairBaseSnapshot() {
+        if (!repairBaseSnapshot_) return;
+        repairBaseSnapshot_.reset();
+        memory_.remove(repairBaseSnapshotBytes_);
+        repairBaseSnapshotBytes_ = 0;
+        if (stats_.liveSnapshots) --stats_.liveSnapshots;
+    }
+
+    void captureRepairSnapshot() {
+        auto snapshot = sim_.capture();
+        if (!snapshot) { repairSnapshotsDisabled_ = true; return; }
+        const auto bytes = snapshot->retainedBytes();
+        // A snapshot that does not fit the budget only disables the fast path;
+        // it is not a reason to abandon the whole search.
+        if (!memory_.fits(bytes)) { repairSnapshotsDisabled_ = true; return; }
+        repairBaseSnapshot_ = std::move(snapshot);
+        repairBaseSnapshotBytes_ = bytes;
+        memory_.add(bytes);
+        ++stats_.liveSnapshots;
+        stats_.peakSnapshots = std::max(stats_.peakSnapshots, stats_.liveSnapshots);
+        repairBaseTick_ = repairSnapshotTick();
+        repairBaseHistory_ = repairHash(compress(repairFrames_));
     }
 
     void captureHillSnapshot() {
@@ -1596,6 +1697,7 @@ private:
 
     void clearWorking() {
         releaseRepairReservation();
+        releaseRepairBaseSnapshot();
         releaseHillSnapshot();
         stats_.repairActive = false;
         stats_.repairQueueSize = 0;
@@ -1652,6 +1754,14 @@ private:
     std::uint32_t repairContactTick_ = 0;
     std::uint32_t repairTouchTick_ = 0;
     std::uint32_t repairPrevTick_ = 0;
+    std::shared_ptr<Snapshot> repairBaseSnapshot_;
+    std::size_t repairBaseSnapshotBytes_ = 0;
+    std::uint32_t repairBaseTick_ = 0;
+    std::uint64_t repairBaseHistory_ = 0;
+    std::uint64_t repairBaseHash_ = 0;
+    bool repairUsedSnapshot_ = false;
+    bool repairSnapshotsDisabled_ = false;
+    bool repairConfirmFullReplay_ = false;
     std::uint32_t repairEditTick_ = 0;
     std::uint32_t repairEditRun_ = 0;
     std::uint8_t repairEditMask_ = 0;
