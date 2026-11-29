@@ -69,6 +69,8 @@ private:
     int m_recordRetries = 0;
     float m_chunkBest = 0.f;
     int m_chunkRestarts = 0;
+    std::uint32_t m_loggedDeathTick = 0; // Throttles the frontier death log.
+    float m_loggedFrontier = -1.f;
     std::uint32_t m_warmupFrames = 0;
     std::uint64_t m_seed = 0x7152719u;
     std::string m_fingerprint;

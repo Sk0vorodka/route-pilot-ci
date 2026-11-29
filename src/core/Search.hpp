@@ -24,6 +24,8 @@ struct Observation {
     float nextPadX = -1.f, nextPadY = 0.f; // Nearest pad ahead (exact repair anchor).
     float nextOrbX = -1.f, nextOrbY = 0.f; // Nearest orb ahead (exact repair anchor).
     float hazardY = 0.f; // Center Y of the hazard that produced hazardDist.
+    bool upsideDown = false; // Gravity is inverted for player 1.
+    double killerX = 0, killerY = 0; // Position of killerId when reported.
     float hazardDist = 1000.f; // Nearest hazard distance, for flying-mode safety ordering.
     std::uint32_t deathTick = 0; // Exact native tick of this step's death, if reported.
     int killerId = -1; // Object ID that killed the player on this step, if known.
@@ -111,7 +113,14 @@ struct SearchStats {
     std::size_t repairAttempts = 0;
     std::size_t repairQueueSize = 0;
     bool repairActive = false;
-    int lastKillerId = -1; // Last reported death object, for diagnostics.
+    // Deepest death seen in this search, for diagnostics only. It is updated
+    // when a death is at least as deep as the recorded one.
+    int lastKillerId = -1;
+    std::uint32_t lastDeathTick = 0;
+    double lastDeathX = 0, lastDeathY = 0;
+    double lastKillerX = 0, lastKillerY = 0;
+    std::uint8_t lastDeathMode = 0;
+    bool lastDeathUpsideDown = false;
 };
 
 // Drive on the simulator's owning thread. It must outlive Search and must not

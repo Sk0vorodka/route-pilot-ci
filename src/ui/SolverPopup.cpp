@@ -289,6 +289,8 @@ void SolverPopup::startSearch(char const* detail) {
     m_stats = {};
     m_chunkBest = 0.f;
     m_chunkRestarts = 0;
+    m_loggedDeathTick = 0;
+    m_loggedFrontier = -1.f;
 
     // Cheap heuristic first: many structures are solved by simply holding the
     // button (the cube auto-jumps on landing), or by driving right in a
@@ -387,6 +389,18 @@ void SolverPopup::pumpSearch() {
     if (!m_search) return; // cancelled from inside the burst (Cancel button)
     auto status = m_search->status();
     m_stats = m_search->stats();
+    // One line per 0.1% of progress: what the deepest attempt died on. This is
+    // the evidence for fixing a stuck spot without guessing from percentages.
+    if (m_stats.lastDeathTick != 0 && m_stats.lastDeathTick != m_loggedDeathTick &&
+        m_stats.bestProgress > m_loggedFrontier + 0.1f) {
+        m_loggedDeathTick = m_stats.lastDeathTick;
+        m_loggedFrontier = m_stats.bestProgress;
+        log::info("Route Pilot frontier: {:.2f}% death at tick {} player ({:.1f}, {:.1f}) mode {}{}, killer {} at ({:.1f}, {:.1f}); explored {}, repair attempts {}, repair best tick {}, {} ticks.",
+            m_stats.bestProgress, m_stats.lastDeathTick, m_stats.lastDeathX, m_stats.lastDeathY,
+            static_cast<int>(m_stats.lastDeathMode), m_stats.lastDeathUpsideDown ? " flipped" : "",
+            m_stats.lastKillerId, m_stats.lastKillerX, m_stats.lastKillerY,
+            m_stats.explored, m_stats.repairAttempts, m_stats.repairBestTick, m_stats.simulatedTicks);
+    }
     if (!m_session->error().empty()) {
         finish(Phase::Error, m_session->error().c_str());
         return;

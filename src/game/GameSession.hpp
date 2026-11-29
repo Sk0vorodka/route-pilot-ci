@@ -49,6 +49,7 @@ public:
         double x = 0;
         double y = 0;
         int objectId = -1;
+        double objectX = 0, objectY = 0;
     };
 
     static GameSession* active();

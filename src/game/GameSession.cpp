@@ -599,7 +599,10 @@ Observation GameSession::observe() const {
     if (!result.alive && m_lastDeath.valid && m_lastDeath.tick == m_tick) {
         result.deathTick = m_lastDeath.tick;
         result.killerId = m_lastDeath.objectId;
+        result.killerX = m_lastDeath.objectX;
+        result.killerY = m_lastDeath.objectY;
     }
+    result.upsideDown = p->m_isUpsideDown;
     if (result.dual && layer->m_player2) {
         auto p2 = layer->m_player2;
         result.alive = result.alive && !p2->m_isDead;
@@ -810,6 +813,10 @@ void GameSession::onDeath(PlayerObject* player, GameObject* object) {
         m_lastDeath.y = player->getPositionY();
     }
     m_lastDeath.objectId = object ? static_cast<int>(object->m_objectID) : -1;
+    if (object) {
+        m_lastDeath.objectX = object->getPositionX();
+        m_lastDeath.objectY = object->getPositionY();
+    }
 }
 
 void GameSession::onComplete() {

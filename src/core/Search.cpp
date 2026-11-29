@@ -265,6 +265,10 @@ private:
             updateProgress();
             repairFlightAnchorY_ = static_cast<float>(last_.y);
             repairLastMode_ = last_.mode;
+            // Speed sampling starts from the real spawn position of this attempt.
+            repairPrevTick_ = 0;
+            repairPrevX_ = last_.x;
+            repairSpeedX_ = DefaultSpeedX;
             repairAttemptBestProgress_ = percent(last_.progress);
             repairAttemptBestX_ = last_.x;
             repairStagnationTicks_ = 0;
@@ -550,7 +554,7 @@ private:
         repairTouchTick_ = 0;
         repairPrevTick_ = 0;
         repairPrevX_ = last_.x;
-        repairSpeedX_ = 10.f;
+        repairSpeedX_ = DefaultSpeedX;
         repairStagnationTicks_ = 0;
         repairAttemptBestProgress_ = -1.f;
         repairAttemptBestX_ = -std::numeric_limits<double>::infinity();
@@ -573,85 +577,105 @@ private:
     }
 
     void generateRepairs() {
-        // Anchor on the exact native contact when it was observed; the static
-        // proximity window is only a coarse fallback.
+        const auto death = repairBestTick_;
+        // 1) Fine edge sweep, nearest first. Ball and UFO timing windows are
+        //    only a few ticks wide; coarse tick/unit ladders step over them.
+        //    At 1x speed one tick is ~1.3 units, so 96 ticks span ~125 units.
+        const auto reach = std::min<std::uint32_t>(death > 1 ? death - 1 : 0, 96u);
+        if (settings_.seedRoute.empty()) {
+            for (std::uint32_t back = 1; back <= reach; ++back) {
+                if (repairQueueFull()) return;
+                enqueueEdge(death - back - 1, 1);
+            }
+        } else {
+            // A seeded search (next chunk or a desynced route) has already
+            // replayed the wide single-tick sweep at this death point: re-check
+            // only the near window, then offer two-tick edges, so the contact,
+            // pulse and general families below still get queue slots.
+            for (std::uint32_t back = 1; back <= std::min<std::uint32_t>(reach, 48u); ++back) {
+                if (repairQueueFull()) return;
+                enqueueEdge(death - back - 1, 1);
+            }
+            for (std::uint32_t back = 1; back <= std::min<std::uint32_t>(reach, 48u); ++back) {
+                if (repairQueueFull()) return;
+                enqueueEdge(death - back - 1, 2);
+            }
+        }
+        // 2) A failed attempt proved where an orb/pad was touched. Put a real
+        //    button edge before that contact instead of trying it too late.
+        //    Anchor on the exact native contact; the static proximity window is
+        //    only a coarse fallback.
         const auto anchor = repairTouchTick_ ? repairTouchTick_ : repairContactTick_;
-        if (anchor > 1 && repairBestTick_ > 1) {
-            // A failed attempt proved where an orb/pad was touched. Put a real
-            // button edge before that contact instead of trying it too late.
+        if (anchor > 1 && death > 1) {
             for (std::uint32_t lead : {1u, 2u, 4u, 8u, 16u}) {
                 const auto start = anchor > lead + 1 ? anchor - lead - 1 : 0;
-                const auto end = std::min(repairBestTick_, anchor + 1);
+                const auto end = std::min(death, anchor + 1);
                 if (repairQueueFull()) return;
                 auto frames = repairFrames_;
                 for (auto i = start; i < end; ++i) frames[i] = 1;
                 if (start > 0 && frames[start - 1] == 1) frames[start - 1] = 0;
                 enqueueRepair(compress(frames));
             }
-            // Avoidance pulses: some pads/orbs must NOT be touched at all (a
-            // yellow pad that launches into spikes). Anchor at the best tick
-            // reached before the death, NOT at the first contact of the run:
-            // an unrelated earlier orb must not move these pulses away from
-            // the actual lethal pad. A short gravity flip before the death
-            // lets the trajectory clear the object completely.
-            const auto deathAnchor = repairBestTick_;
-            // Exact effect anchor: convert "flip N units before the pad" into
-            // ticks using the measured horizontal speed of this attempt.
-            const bool nearPad = last_.nextPadX > 0.f && std::abs(last_.nextPadX - last_.x) < 120.f;
+        }
+        // 3) Death-anchored pulses. Some pads must not be touched at all, or
+        //    must be answered by a flip shortly before the fatal spot; this
+        //    does not depend on any orb/pad contact in the attempt.
+        if (death > 1) {
+            // Convert "flip N units before the pad" into ticks using the
+            //    measured horizontal speed of this attempt (about 1.3 at 1x).
+            const bool nearPad = last_.nextPadX > 0.f &&
+                std::abs(last_.nextPadX - last_.x) < 120.f && repairSpeedX_ > 0.f;
             if (nearPad) {
                 for (std::uint32_t units : {10u, 20u, 40u, 60u, 90u, 120u, 160u}) {
-                    const auto lead = static_cast<std::uint32_t>(std::max<double>(1.0, units / std::max<double>(0.5, repairSpeedX_)));
-                    if (deathAnchor <= lead + 1) continue;
+                    const auto lead = static_cast<std::uint32_t>(
+                        std::max<double>(1.0, units / std::max<double>(0.5, repairSpeedX_)));
+                    if (death <= lead + 1) continue;
                     for (std::uint32_t length : {1u, 3u}) {
-                        const auto start = deathAnchor - lead - 1;
-                        auto frames = repairFrames_;
-                        if (start > 0) frames[start - 1] = 0;
-                        for (auto i = start; i < start + length && i < frames.size(); ++i) {
-                            frames[i] = 1;
-                        }
-                        if (start + length < frames.size()) frames[start + length] = 0;
-                        enqueueRepair(compress(frames));
+                        if (repairQueueFull()) return;
+                        enqueueEdge(death - lead - 1, length);
                     }
                 }
             }
             for (std::uint32_t lead : {4u, 8u, 12u, 16u, 24u, 32u, 48u, 64u}) {
-                if (deathAnchor <= lead + 1) continue;
+                if (death <= lead + 1) continue;
                 for (std::uint32_t length : {1u, 3u}) {
-                    const auto start = deathAnchor - lead - 1;
                     if (repairQueueFull()) return;
-                    auto frames = repairFrames_;
-                    if (start > 0) frames[start - 1] = 0;
-                    for (auto i = start; i < start + length && i < frames.size(); ++i) {
-                        frames[i] = 1;
-                    }
-                    if (start + length < frames.size()) frames[start + length] = 0;
-                    enqueueRepair(compress(frames));
+                    enqueueEdge(death - lead - 1, length);
                 }
             }
         }
-        // Start with the usual jump lead, then widen the window. Offset zero
-        // changes the fatal tick itself; larger offsets act before it.
+        // 4) Start with the usual jump lead, then widen the window. Offset zero
+        //    changes the fatal tick itself; larger offsets act before it.
         std::vector<std::uint32_t> offsets{32, 40, 48, 52, 56, 60, 64, 72, 80, 96, 24, 16, 8, 4, 0};
         for (std::uint32_t offset = 1; offset <= 128; ++offset) {
             if (std::find(offsets.begin(), offsets.end(), offset) == offsets.end()) {
                 offsets.push_back(offset);
             }
         }
-        const std::array<std::uint32_t, 11> durations{32, 16, 8, 24, 4, 48, 64, 1, 2, 12, repairBestTick_};
+        const std::array<std::uint32_t, 11> durations{32, 16, 8, 24, 4, 48, 64, 1, 2, 12, death};
         for (auto offset : offsets) {
-            if (offset >= repairBestTick_) continue;
-            const auto start = repairBestTick_ - offset - 1;
+            if (offset >= death) continue;
+            const auto start = death - offset - 1;
             for (std::size_t maskIndex = 0; maskIndex < maskCount_; ++maskIndex) {
                 if (repairQueueFull()) return;
                 const auto mask = masks_[maskIndex];
                 for (auto duration : durations) {
                     auto frames = repairFrames_;
-                    const auto end = std::min<std::uint32_t>(repairBestTick_, start + duration);
+                    const auto end = std::min<std::uint32_t>(death, start + duration);
                     std::fill(frames.begin() + start, frames.begin() + end, mask);
                     enqueueRepair(compress(frames));
                 }
             }
         }
+    }
+
+    // One real button edge: release, hold for `length` ticks, release again.
+    void enqueueEdge(std::uint32_t press, std::uint32_t length) {
+        auto frames = repairFrames_;
+        if (press > 0) frames[press - 1] = 0;
+        for (auto i = press; i < press + length && i < frames.size(); ++i) frames[i] = 1;
+        if (press + length < frames.size()) frames[press + length] = 0;
+        enqueueRepair(compress(frames));
     }
 
     void finishRepairCandidate() {
@@ -660,6 +684,7 @@ private:
             solveRepair(std::move(history));
             return;
         }
+        recordDeath(repairTick_);
         const auto score = percent(last_.progress);
         const bool improved = score > repairBestProgress_ + .0001f ||
             (score >= repairBestProgress_ - .0001f && repairTick_ > repairBestTick_);
@@ -692,18 +717,21 @@ private:
             return static_cast<std::uint8_t>((last_.heldMask & 56) | 4);
         }
         if (last_.mode != 1) return 0;
+        // Press and release swap meaning for an upside-down ship.
+        const std::uint8_t up = last_.upsideDown ? 0 : 1;
+        const std::uint8_t down = last_.upsideDown ? 1 : 0;
         // Corridor safety first: move away from the nearest wall instead of
         // chasing a fixed altitude band (that used to fly into the ceiling).
         if (last_.hazardDist < 70.f) {
-            if (last_.hazardY > last_.y + 5.f) return 0; // wall above: descend
-            if (last_.hazardY < last_.y - 5.f) return 1; // wall below: ascend
+            if (last_.hazardY > last_.y + 5.f) return down; // wall above
+            if (last_.hazardY < last_.y - 5.f) return up; // wall below
         }
         // Hard offscreen guard, then damp vertical speed inside a broad band.
-        if (last_.y > repairFlightAnchorY_ + 220.f) return 0;
-        if (last_.y < repairFlightAnchorY_ - 60.f) return 1;
+        if (last_.y > repairFlightAnchorY_ + 220.f) return down;
+        if (last_.y < repairFlightAnchorY_ - 60.f) return up;
         const auto velocity = static_cast<float>(last_.vy);
-        if (velocity > 30.f) return 0;
-        if (velocity < -30.f) return 1;
+        if (velocity > 30.f) return down;
+        if (velocity < -30.f) return up;
         return last_.heldMask & 1;
     }
 
@@ -738,7 +766,9 @@ private:
         if (!repairContactTick_ && (last_.ringNear || last_.padNear)) {
             repairContactTick_ = repairTick_;
         }
-        if (!repairTouchTick_ && (last_.ringTouch || last_.padTouch)) {
+        // Keep the last contact before a death, not the first one of the run:
+        // an unrelated earlier orb must not become the repair anchor.
+        if (last_.ringTouch || last_.padTouch) {
             repairTouchTick_ = repairTick_;
         }
         if (repairIndex_ < repairCandidate_.size() &&
@@ -1160,11 +1190,25 @@ private:
         return true;
     }
 
+    // Remember the deepest death of this search so the UI can log what the
+    // search is actually stuck on. Ticks count from reset in every phase.
+    void recordDeath(std::uint32_t routeTick) {
+        if (last_.alive || routeTick < stats_.lastDeathTick) return;
+        stats_.lastDeathTick = routeTick;
+        stats_.lastDeathX = last_.x;
+        stats_.lastDeathY = last_.y;
+        stats_.lastDeathMode = last_.mode;
+        stats_.lastDeathUpsideDown = last_.upsideDown;
+        stats_.lastKillerId = last_.killerId;
+        stats_.lastKillerX = last_.killerId >= 0 ? last_.killerX : 0.0;
+        stats_.lastKillerY = last_.killerId >= 0 ? last_.killerY : 0.0;
+    }
+
     void noteDeath(std::uint8_t mask) {
-        if (!settings_.deathGuidance) return;
         // Prefer the engine's exact death tick over the inferred branch end.
         const auto deathTick = last_.deathTick ? last_.deathTick : parent_.ticks + actionTicks_;
-        if (last_.killerId >= 0) stats_.lastKillerId = last_.killerId;
+        recordDeath(deathTick);
+        if (!settings_.deathGuidance) return;
         const auto generation = ++deathGeneration_;
         parentDeathGeneration_ = generation;
         parentDeathTick_ = deathTick;
@@ -1534,7 +1578,9 @@ private:
     std::uint32_t repairTouchTick_ = 0;
     std::uint32_t repairPrevTick_ = 0;
     double repairPrevX_ = 0.0;
-    float repairSpeedX_ = 10.f;
+    // Measured units per tick. 1x speed moves about 1.3 units per 240-Hz tick.
+    static constexpr float DefaultSpeedX = 1.3f;
+    float repairSpeedX_ = DefaultSpeedX;
     std::uint32_t repairOffset_ = 0;
     std::uint32_t repairTick_ = 0;
     std::uint32_t repairBestTick_ = 0;
