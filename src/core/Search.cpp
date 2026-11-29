@@ -227,23 +227,7 @@ public:
         for (auto const& action : hillBest_) hillTicks += action.ticks;
         if (hillTicks > repairBestTick_) return hillBest_;
         if (!repairFrames_.empty()) return compress(repairFrames_);
-        if (bestBeamTrace_) {
-            Route beam;
-            auto previous = bestBeamMask_;
-            if (bestBeamTicks_) beam.push_back({bestBeamMask_, bestBeamTicks_});
-            for (auto* link = bestBeamTrace_.get(); link; link = link->parent.get()) {
-                auto input = link->action;
-                if (!beam.empty() && input.mask == previous) {
-                    beam.back().ticks += input.ticks;
-                } else {
-                    beam.push_back(input);
-                }
-                previous = input.mask;
-            }
-            std::reverse(beam.begin(), beam.end());
-            return beam;
-        }
-        return {};
+        return bestBeamRoute_;
     }
 
 private:
@@ -968,9 +952,19 @@ private:
             // Beam-only runs never reach repair/hill, but their best prefix is
             // still a valid chunk seed. Capture it at every new record.
             if (parentSlot_ && (phase_ == Phase::Step || phase_ == Phase::Retain)) {
-                bestBeamTrace_ = parent_.trace;
-                bestBeamMask_ = orderedMasks_[maskIndex_];
-                bestBeamTicks_ = actionTicks_;
+                bestBeamRoute_.clear();
+                auto previous = orderedMasks_[maskIndex_];
+                if (actionTicks_) bestBeamRoute_.push_back({previous, actionTicks_});
+                for (auto* link = parent_.trace.get(); link; link = link->parent.get()) {
+                    auto input = link->action;
+                    if (!bestBeamRoute_.empty() && input.mask == previous) {
+                        bestBeamRoute_.back().ticks += input.ticks;
+                    } else {
+                        bestBeamRoute_.push_back(input);
+                    }
+                    previous = input.mask;
+                }
+                std::reverse(bestBeamRoute_.begin(), bestBeamRoute_.end());
             }
         }
     }
@@ -1460,9 +1454,6 @@ private:
 
     void finish(SearchStatus status) {
         clearWorking();
-        // A finished search must not retain trace memory: only BudgetExceeded
-        // keeps the beam seed for the caller's chunked restart.
-        if (status != SearchStatus::BudgetExceeded) bestBeamTrace_.reset();
         if (status != SearchStatus::Solved) {
             Route{}.swap(route_);
             memory_.remove(routeBytes_);
@@ -1536,9 +1527,9 @@ private:
     std::uint32_t parentDeathTick_ = 0;
     std::uint8_t parentDeathMask_ = 0;
     Observation last_;
-    std::shared_ptr<Trace> bestBeamTrace_;
-    std::uint8_t bestBeamMask_ = 0;
-    std::uint32_t bestBeamTicks_ = 0;
+    // Plain vector storage: no PMR trace retention, so the memory assertions
+    // stay exact on every terminal status, including BudgetExceeded.
+    Route bestBeamRoute_;
     SearchStatus status_ = SearchStatus::Running;
     Phase phase_ = Phase::Ready;
     Milliseconds spent_{};
