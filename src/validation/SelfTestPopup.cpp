@@ -68,7 +68,11 @@ bool SelfTestPopup::init() {
     button->setPosition({Center, 26.f});
     m_buttonMenu->addChild(button);
 
-    auto reportPath = std::filesystem::path(Mod::get()->getSaveDir().native()) / "native-validation.jsonl";
+    const auto reportDir = std::filesystem::path(Mod::get()->getSaveDir().native());
+    // Geode does not create the per-mod save directory by itself.
+    std::error_code directoryError;
+    std::filesystem::create_directories(reportDir, directoryError);
+    auto reportPath = reportDir / "native-validation.jsonl";
     m_report.open(reportPath, std::ios::binary | std::ios::trunc);
     if (!m_report) return false;
     m_report << "{\"type\":\"metadata\",\"gd\":\"2.2091\",\"geode\":\"6.0.0\",\"format\":\"native-validation-v1\"}\n";

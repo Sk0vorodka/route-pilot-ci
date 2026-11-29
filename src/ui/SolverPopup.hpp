@@ -5,6 +5,7 @@
 #include "replay/ReplayLayer.hpp"
 
 #include <chrono>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -49,6 +50,11 @@ private:
     void refreshStats();
     void keepMenuMusic();
     void stopSearch();
+    // Diagnostics written to repair-probes.jsonl in the mod save directory:
+    // one line per repair candidate, then the objects near the deepest death.
+    void openProbeLog();
+    void logProbe(RepairProbe const& probe);
+    void dumpFrontier();
     void onRetry(cocos2d::CCObject*);
     void onPlay(cocos2d::CCObject*);
     void onSelfTest(cocos2d::CCObject*);
@@ -71,6 +77,8 @@ private:
     int m_chunkRestarts = 0;
     std::uint32_t m_loggedDeathTick = 0; // Throttles the frontier death log.
     float m_loggedFrontier = -1.f;
+    std::ofstream m_probeLog;
+    std::size_t m_probeLines = 0;
     std::uint32_t m_warmupFrames = 0;
     std::uint64_t m_seed = 0x7152719u;
     std::string m_fingerprint;

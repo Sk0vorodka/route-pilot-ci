@@ -113,6 +113,9 @@ bool saveRoute(GJGameLevel* level, SavedRoute const& route) {
         auto path = routePath(level);
         auto temporary = path;
         temporary += ".tmp";
+        // Geode does not create the per-mod save directory by itself.
+        std::error_code directoryError;
+        std::filesystem::create_directories(path.parent_path(), directoryError);
         std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
         stream << json.dump();
         stream.close();

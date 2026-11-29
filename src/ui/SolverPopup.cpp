@@ -10,11 +10,14 @@
 #include <Geode/binding/GameManager.hpp>
 #include <Geode/fmod/fmod.hpp>
 #include <Geode/loader/Loader.hpp>
+#include <Geode/Enums.hpp>
 #include <Geode/ui/ProgressBar.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <filesystem>
+#include <sstream>
 #include <utility>
 
 using namespace geode::prelude;
@@ -291,6 +294,7 @@ void SolverPopup::startSearch(char const* detail) {
     m_chunkRestarts = 0;
     m_loggedDeathTick = 0;
     m_loggedFrontier = -1.f;
+    openProbeLog();
 
     // Cheap heuristic first: many structures are solved by simply holding the
     // button (the cube auto-jumps on landing), or by driving right in a
@@ -319,6 +323,7 @@ void SolverPopup::startBeamSearch(char const* detail, Route seed) {
     settings.seedRoute = std::move(seed);
     // Longer holds cover straight-fly segments with fewer snapshot operations.
     settings.actionTicks.push_back(64);
+    settings.onRepairProbe = [this](RepairProbe const& probe) { logProbe(probe); };
     auto layer = m_session->layer();
     settings.platformer = layer->m_isPlatformer;
     settings.twoPlayer = m_session->level()->m_twoPlayerMode;
@@ -587,7 +592,105 @@ void SolverPopup::refreshStats() {
     }
 }
 
+void SolverPopup::openProbeLog() {
+    // Geode does not create the per-mod save directory on its own: without
+    // this every report written there (and the route cache) fails silently.
+    std::error_code ec;
+    std::filesystem::create_directories(
+        std::filesystem::path(Mod::get()->getSaveDir().native()), ec);
+    const auto path = std::filesystem::path(Mod::get()->getSaveDir().native()) / "repair-probes.jsonl";
+    m_probeLog.open(path, std::ios::binary | std::ios::trunc);
+    m_probeLines = 0;
+    if (m_probeLog) {
+        m_probeLog << "{\"type\":\"metadata\",\"gd\":\"2.2091\",\"geode\":\"6.0.0\","
+            "\"format\":\"repair-probes-v1\",\"level\":\"" << m_level->m_levelName << "\"}\n";
+    }
+}
+
+void SolverPopup::logProbe(RepairProbe const& probe) {
+    if (!m_probeLog || m_probeLines >= 6000) return;
+    std::ostringstream line;
+    line << "{\"type\":\"probe\",\"attempt\":" << probe.attempt
+        << ",\"edit\":[" << probe.editTick << ',' << static_cast<int>(probe.editMask) << ',' << probe.editRun << ']'
+        << ",\"survived\":" << probe.survivedTick
+        << ",\"bestTick\":" << probe.bestTick
+        << ",\"best\":" << probe.bestProgress
+        << ",\"x\":" << probe.x << ",\"y\":" << probe.y
+        << ",\"killer\":" << probe.killerId
+        << ",\"kx\":" << probe.killerX << ",\"ky\":" << probe.killerY
+        << ",\"mode\":" << static_cast<int>(probe.mode)
+        << ",\"flip\":" << (probe.upsideDown ? 1 : 0)
+        << ",\"alive\":" << (probe.alive ? 1 : 0)
+        << ",\"complete\":" << (probe.complete ? 1 : 0) << "}\n";
+    m_probeLog << line.str();
+    ++m_probeLines;
+    if ((m_probeLines & 31u) == 0) m_probeLog.flush();
+}
+
+void SolverPopup::dumpFrontier() {
+    if (!m_probeLog.is_open()) return;
+    {
+        std::ostringstream line;
+        line << "{\"type\":\"summary\",\"phase\":" << static_cast<int>(m_phase)
+            << ",\"best\":" << m_stats.bestProgress
+            << ",\"explored\":" << m_stats.explored
+            << ",\"ticks\":" << m_stats.simulatedTicks
+            << ",\"deathTick\":" << m_stats.lastDeathTick
+            << ",\"x\":" << m_stats.lastDeathX << ",\"y\":" << m_stats.lastDeathY
+            << ",\"killer\":" << m_stats.lastKillerId
+            << ",\"kx\":" << m_stats.lastKillerX << ",\"ky\":" << m_stats.lastKillerY
+            << ",\"mode\":" << static_cast<int>(m_stats.lastDeathMode)
+            << ",\"flip\":" << (m_stats.lastDeathUpsideDown ? 1 : 0) << "}\n";
+        m_probeLog << line.str();
+    }
+    // The tail of the best route, one digit per tick, so the approach state
+    // (held or released) is known for the fatal spot.
+    if (m_search) {
+        std::string frames;
+        std::uint32_t total = 0;
+        for (auto const& action : m_search->bestRoute()) {
+            if (action.ticks > 200000) break;
+            frames.append(action.ticks, static_cast<char>('0' + action.mask));
+            total += action.ticks;
+        }
+        const auto start = total > 400 ? total - 400 : 0;
+        if (start < frames.size()) frames = frames.substr(start);
+        m_probeLog << "{\"type\":\"route\",\"total\":" << total
+            << ",\"start\":" << start << ",\"frames\":\"" << frames << "\"}\n";
+    }
+    // Native objects near the deepest death, with the game's own type and
+    // hitbox. This is the ground truth that level-string parsing cannot give.
+    if (m_session && m_session->layer() && m_session->layer()->m_objects) {
+        const auto from = m_stats.lastDeathX - 500.0;
+        const auto to = m_stats.lastDeathX + 700.0;
+        std::size_t written = 0;
+        for (auto object : CCArrayExt<GameObject*>(m_session->layer()->m_objects)) {
+            if (written >= 1500) break;
+            if (object->m_objectType == GameObjectType::Decoration) continue;
+            const auto x = object->getPositionX();
+            if (x < from || x > to) continue;
+            auto const& rect = object->getObjectRect();
+            std::ostringstream line;
+            line << "{\"type\":\"object\",\"id\":" << object->m_objectID
+                << ",\"t\":" << static_cast<int>(object->m_objectType)
+                << ",\"x\":" << x << ",\"y\":" << object->getPositionY()
+                << ",\"rx\":" << rect.origin.x << ",\"ry\":" << rect.origin.y
+                << ",\"rw\":" << rect.size.width << ",\"rh\":" << rect.size.height << "}\n";
+            m_probeLog << line.str();
+            ++written;
+        }
+    }
+    m_probeLog.flush();
+    m_probeLog.close();
+}
+
 void SolverPopup::stopSearch() {
+    // Dump while the search and the hidden layer still exist; a later attempt
+    // reopens the log from scratch.
+    if (m_probeLog.is_open()) {
+        if (m_session) dumpFrontier();
+        else m_probeLog.close();
+    }
     if (m_search) m_search->cancel();
     m_search.reset();
     m_cached.reset();

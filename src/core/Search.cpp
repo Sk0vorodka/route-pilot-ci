@@ -541,6 +541,36 @@ private:
             return;
         }
         repairCandidate_ = std::move(repairQueue_[repairQueueIndex_++]);
+        // Describe the candidate's edit relative to the best history, so a
+        // diagnostic log can tell which timing was tried.
+        repairEditTick_ = 0;
+        repairEditRun_ = 0;
+        repairEditMask_ = 0;
+        {
+            std::uint32_t tick = 0;
+            bool started = false;
+            bool done = false;
+            for (auto const& action : repairCandidate_) {
+                if (done) break;
+                for (std::uint32_t i = 0; i < action.ticks; ++i, ++tick) {
+                    const bool differs = tick >= repairFrames_.size() ||
+                        repairFrames_[tick] != action.mask;
+                    if (!started) {
+                        if (differs) {
+                            started = true;
+                            repairEditTick_ = tick;
+                            repairEditMask_ = action.mask;
+                            repairEditRun_ = 1;
+                        }
+                    } else if (differs && action.mask == repairEditMask_) {
+                        ++repairEditRun_;
+                    } else {
+                        done = true;
+                        break;
+                    }
+                }
+            }
+        }
         repairTail_.clear();
         repairAttempted_.insert(repairHash(repairCandidate_));
         ++repairAttempts_;
@@ -680,6 +710,27 @@ private:
 
     void finishRepairCandidate() {
         auto history = repairHistory(repairTick_);
+        if (settings_.onRepairProbe) {
+            RepairProbe probe;
+            probe.hash = repairHash(history);
+            probe.attempt = static_cast<std::uint32_t>(repairAttempts_);
+            probe.survivedTick = repairTick_;
+            probe.editTick = repairEditTick_;
+            probe.editRun = repairEditRun_;
+            probe.editMask = repairEditMask_;
+            probe.bestTick = repairBestTick_;
+            probe.bestProgress = repairBestProgress_;
+            probe.x = last_.x;
+            probe.y = last_.y;
+            probe.killerId = last_.killerId;
+            probe.killerX = last_.killerId >= 0 ? last_.killerX : 0.0;
+            probe.killerY = last_.killerId >= 0 ? last_.killerY : 0.0;
+            probe.mode = last_.mode;
+            probe.upsideDown = last_.upsideDown;
+            probe.alive = last_.alive;
+            probe.complete = last_.complete;
+            settings_.onRepairProbe(probe);
+        }
         if (last_.complete) {
             solveRepair(std::move(history));
             return;
@@ -1577,6 +1628,9 @@ private:
     std::uint32_t repairContactTick_ = 0;
     std::uint32_t repairTouchTick_ = 0;
     std::uint32_t repairPrevTick_ = 0;
+    std::uint32_t repairEditTick_ = 0;
+    std::uint32_t repairEditRun_ = 0;
+    std::uint8_t repairEditMask_ = 0;
     double repairPrevX_ = 0.0;
     // Measured units per tick. 1x speed moves about 1.3 units per 240-Hz tick.
     static constexpr float DefaultSpeedX = 1.3f;

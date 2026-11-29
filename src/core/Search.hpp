@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -94,6 +95,9 @@ struct SearchSettings {
     std::uint32_t maxRunTicks = 120'000; // Per route, measured from reset.
     std::size_t maxValidationFailures = 16; // Candidate and prefix failures combined.
     std::size_t maxRejectedRoutes = 256; // Exact canonical routes; never evicted.
+    // Optional diagnostics sink, called on the search thread for every finished
+    // repair candidate. It must not touch the simulator and never affects search.
+    std::function<void(RepairProbe const&)> onRepairProbe;
 };
 
 struct SearchStats {
@@ -121,6 +125,27 @@ struct SearchStats {
     double lastKillerX = 0, lastKillerY = 0;
     std::uint8_t lastDeathMode = 0;
     bool lastDeathUpsideDown = false;
+};
+
+// Diagnostics only: one record per finished repair candidate. editTick is the
+// first tick where the candidate differs from the best history, editRun the
+// length of that differing run and editMask the mask written there.
+struct RepairProbe {
+    std::uint64_t hash = 0;
+    std::uint32_t attempt = 0;
+    std::uint32_t survivedTick = 0;
+    std::uint32_t editTick = 0;
+    std::uint32_t editRun = 0;
+    std::uint8_t editMask = 0;
+    std::uint32_t bestTick = 0;
+    float bestProgress = 0;
+    double x = 0, y = 0;
+    int killerId = -1;
+    double killerX = 0, killerY = 0;
+    std::uint8_t mode = 0;
+    bool upsideDown = false;
+    bool alive = true;
+    bool complete = false;
 };
 
 // Drive on the simulator's owning thread. It must outlive Search and must not
