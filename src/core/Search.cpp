@@ -606,37 +606,61 @@ private:
         return repairQueue_.size() >= std::min<std::size_t>(settings_.maxRepairAttempts, 192);
     }
 
+    // Taps are the natural input of these modes, so a fine edge sweep comes
+    // first for them. The cube, ship and robot answer to held presses: they
+    // keep the classic order, which solves ordinary obstacles in a dozen
+    // candidates instead of paying a full replay for every swept tick.
+    static bool tapDriven(std::uint8_t mode) {
+        return mode == 2 || mode == 3 || mode == 4 || mode == 6 || mode == 7;
+    }
+
     void generateRepairs() {
+        const auto anchor = repairTouchTick_ ? repairTouchTick_ : repairContactTick_;
+        if (tapDriven(last_.mode)) {
+            generateEdgeSweep();
+            generateContactAndPulses(anchor);
+            generateGeneralRepairs();
+            return;
+        }
+        if (anchor > 1 && repairBestTick_ > 1) generateContactAndPulses(anchor);
+        generateGeneralRepairs();
+        generateEdgeSweep();
+    }
+
+    void generateEdgeSweep() {
         const auto death = repairBestTick_;
-        // 1) Fine edge sweep, nearest first. Ball and UFO timing windows are
-        //    only a few ticks wide; coarse tick/unit ladders step over them.
-        //    At 1x speed one tick is ~1.3 units, so 96 ticks span ~125 units.
+        // One real press per tick of the last 96 ticks before the death,
+        // nearest first. Timing windows are only a few ticks wide, and at 1x
+        // speed one tick is ~1.3 units, so this spans ~125 units.
         const auto reach = std::min<std::uint32_t>(death > 1 ? death - 1 : 0, 96u);
         if (settings_.seedRoute.empty()) {
             for (std::uint32_t back = 1; back <= reach; ++back) {
                 if (repairQueueFull()) return;
                 enqueueEdge(death - back - 1, 1);
             }
-        } else {
-            // A seeded search (next chunk or a desynced route) has already
-            // replayed the wide single-tick sweep at this death point: re-check
-            // only the near window, then offer two-tick edges, so the contact,
-            // pulse and general families below still get queue slots.
-            for (std::uint32_t back = 1; back <= std::min<std::uint32_t>(reach, 48u); ++back) {
-                if (repairQueueFull()) return;
-                enqueueEdge(death - back - 1, 1);
-            }
-            for (std::uint32_t back = 1; back <= std::min<std::uint32_t>(reach, 48u); ++back) {
-                if (repairQueueFull()) return;
-                enqueueEdge(death - back - 1, 2);
-            }
+            return;
         }
-        // 2) A failed attempt proved where an orb/pad was touched. Put a real
-        //    button edge before that contact instead of trying it too late.
-        //    Anchor on the exact native contact; the static proximity window is
-        //    only a coarse fallback.
-        const auto anchor = repairTouchTick_ ? repairTouchTick_ : repairContactTick_;
-        if (anchor > 1 && death > 1) {
+        // A seeded search (next chunk or a desynced route) has already
+        // replayed the wide single-tick sweep at this death point: re-check
+        // only the near window, then offer two-tick edges, so the contact,
+        // pulse and general families still get queue slots.
+        const auto near = std::min<std::uint32_t>(reach, 48u);
+        for (std::uint32_t back = 1; back <= near; ++back) {
+            if (repairQueueFull()) return;
+            enqueueEdge(death - back - 1, 1);
+        }
+        for (std::uint32_t back = 1; back <= near; ++back) {
+            if (repairQueueFull()) return;
+            enqueueEdge(death - back - 1, 2);
+        }
+    }
+
+    void generateContactAndPulses(std::uint32_t anchor) {
+        const auto death = repairBestTick_;
+        if (death <= 1) return;
+        if (anchor > 1) {
+            // A failed attempt proved where an orb/pad was touched. Put a real
+            // button edge before that contact instead of trying it too late.
             for (std::uint32_t lead : {1u, 2u, 4u, 8u, 16u}) {
                 const auto start = anchor > lead + 1 ? anchor - lead - 1 : 0;
                 const auto end = std::min(death, anchor + 1);
@@ -647,26 +671,15 @@ private:
                 enqueueRepair(compress(frames));
             }
         }
-        // 3) Death-anchored pulses. Some pads must not be touched at all, or
-        //    must be answered by a flip shortly before the fatal spot; this
-        //    does not depend on any orb/pad contact in the attempt.
-        if (death > 1) {
-            // Convert "flip N units before the pad" into ticks using the
-            //    measured horizontal speed of this attempt (about 1.3 at 1x).
-            const bool nearPad = last_.nextPadX > 0.f &&
-                std::abs(last_.nextPadX - last_.x) < 120.f && repairSpeedX_ > 0.f;
-            if (nearPad) {
-                for (std::uint32_t units : {10u, 20u, 40u, 60u, 90u, 120u, 160u}) {
-                    const auto lead = static_cast<std::uint32_t>(
-                        std::max<double>(1.0, units / std::max<double>(0.5, repairSpeedX_)));
-                    if (death <= lead + 1) continue;
-                    for (std::uint32_t length : {1u, 3u}) {
-                        if (repairQueueFull()) return;
-                        enqueueEdge(death - lead - 1, length);
-                    }
-                }
-            }
-            for (std::uint32_t lead : {4u, 8u, 12u, 16u, 24u, 32u, 48u, 64u}) {
+        // Death-anchored pulses answer a pad or a ledge shortly before the
+        // fatal spot. "N units before the pad" becomes ticks through the
+        // measured horizontal speed of this attempt (about 1.3 at 1x).
+        const bool nearPad = last_.nextPadX > 0.f &&
+            std::abs(last_.nextPadX - last_.x) < 120.f && repairSpeedX_ > 0.f;
+        if (nearPad) {
+            for (std::uint32_t units : {10u, 20u, 40u, 60u, 90u, 120u, 160u}) {
+                const auto lead = static_cast<std::uint32_t>(
+                    std::max<double>(1.0, units / std::max<double>(0.5, repairSpeedX_)));
                 if (death <= lead + 1) continue;
                 for (std::uint32_t length : {1u, 3u}) {
                     if (repairQueueFull()) return;
@@ -674,8 +687,19 @@ private:
                 }
             }
         }
-        // 4) Start with the usual jump lead, then widen the window. Offset zero
-        //    changes the fatal tick itself; larger offsets act before it.
+        for (std::uint32_t lead : {4u, 8u, 12u, 16u, 24u, 32u, 48u, 64u}) {
+            if (death <= lead + 1) continue;
+            for (std::uint32_t length : {1u, 3u}) {
+                if (repairQueueFull()) return;
+                enqueueEdge(death - lead - 1, length);
+            }
+        }
+    }
+
+    void generateGeneralRepairs() {
+        const auto death = repairBestTick_;
+        // Start with the usual jump lead, then widen the window. Offset zero
+        // changes the fatal tick itself; larger offsets act before it.
         std::vector<std::uint32_t> offsets{32, 40, 48, 52, 56, 60, 64, 72, 80, 96, 24, 16, 8, 4, 0};
         for (std::uint32_t offset = 1; offset <= 128; ++offset) {
             if (std::find(offsets.begin(), offsets.end(), offset) == offsets.end()) {
