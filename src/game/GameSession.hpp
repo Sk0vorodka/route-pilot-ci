@@ -113,6 +113,7 @@ private:
     // Lazily collected native hazard hitboxes near the player's path. Used
     // only as a search heuristic; collision itself stays fully native.
     std::vector<HazardRect> m_hazards;
+    mutable float m_lastHazardY = 0.f;
     std::unordered_set<std::uint64_t> m_hazardKeys;
     float m_hazardScanX = -1e9f;
 

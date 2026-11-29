@@ -548,6 +548,9 @@ private:
         repairTick_ = 0;
         repairContactTick_ = 0;
         repairTouchTick_ = 0;
+        repairPrevTick_ = 0;
+        repairPrevX_ = last_.x;
+        repairSpeedX_ = 10.f;
         repairStagnationTicks_ = 0;
         repairAttemptBestProgress_ = -1.f;
         repairAttemptBestX_ = -std::numeric_limits<double>::infinity();
@@ -592,6 +595,25 @@ private:
             // the actual lethal pad. A short gravity flip before the death
             // lets the trajectory clear the object completely.
             const auto deathAnchor = repairBestTick_;
+            // Exact effect anchor: convert "flip N units before the pad" into
+            // ticks using the measured horizontal speed of this attempt.
+            const bool nearPad = last_.nextPadX > 0.f && std::abs(last_.nextPadX - last_.x) < 120.f;
+            if (nearPad) {
+                for (std::uint32_t units : {10u, 20u, 40u, 60u, 90u, 120u, 160u}) {
+                    const auto lead = static_cast<std::uint32_t>(std::max(1.0, units / std::max(0.5, repairSpeedX_));
+                    if (deathAnchor <= lead + 1) continue;
+                    for (std::uint32_t length : {1u, 3u}) {
+                        const auto start = deathAnchor - lead - 1;
+                        auto frames = repairFrames_;
+                        if (start > 0) frames[start - 1] = 0;
+                        for (auto i = start; i < start + length && i < frames.size(); ++i) {
+                            frames[i] = 1;
+                        }
+                        if (start + length < frames.size()) frames[start + length] = 0;
+                        enqueueRepair(compress(frames));
+                    }
+                }
+            }
             for (std::uint32_t lead : {4u, 8u, 12u, 16u, 24u, 32u, 48u, 64u}) {
                 if (deathAnchor <= lead + 1) continue;
                 for (std::uint32_t length : {1u, 3u}) {
@@ -670,12 +692,15 @@ private:
             return static_cast<std::uint8_t>((last_.heldMask & 56) | 4);
         }
         if (last_.mode != 1) return 0;
-        // Ship needs active altitude control, not a default release after every
-        // repaired prefix. Enter a broad middle band, then damp vertical speed
-        // inside it instead of repeatedly falling into the next obstacle.
-        const auto target = repairFlightAnchorY_ + 120.f;
-        const auto delta = target - static_cast<float>(last_.y);
-        if (std::fabs(delta) > 45.f) return delta > 0.f ? 1 : 0;
+        // Corridor safety first: move away from the nearest wall instead of
+        // chasing a fixed altitude band (that used to fly into the ceiling).
+        if (last_.hazardDist < 70.f) {
+            if (last_.hazardY > last_.y + 5.f) return 0; // wall above: descend
+            if (last_.hazardY < last_.y - 5.f) return 1; // wall below: ascend
+        }
+        // Hard offscreen guard, then damp vertical speed inside a broad band.
+        if (last_.y > repairFlightAnchorY_ + 220.f) return 0;
+        if (last_.y < repairFlightAnchorY_ - 60.f) return 1;
         const auto velocity = static_cast<float>(last_.vy);
         if (velocity > 30.f) return 0;
         if (velocity < -30.f) return 1;
@@ -701,6 +726,14 @@ private:
         }
         last_ = sim_.step(mask);
         ++repairTick_;
+        // Measure horizontal speed so effect-anchored repairs can convert
+        // "N units before the pad" into exact ticks on any speed portal.
+        if ((repairTick_ & 15u) == 0 && repairTick_ > repairPrevTick_) {
+            repairSpeedX_ = std::max(0.5f, static_cast<float>((last_.x - repairPrevX_) /
+                (repairTick_ - repairPrevTick_));
+            repairPrevTick_ = repairTick_;
+            repairPrevX_ = last_.x;
+        }
         if (!repairContactTick_ && (last_.ringNear || last_.padNear)) {
             repairContactTick_ = repairTick_;
         }
@@ -1498,6 +1531,9 @@ private:
     std::uint32_t repairMultiRound_ = 0;
     std::uint32_t repairContactTick_ = 0;
     std::uint32_t repairTouchTick_ = 0;
+    std::uint32_t repairPrevTick_ = 0;
+    double repairPrevX_ = 0.0;
+    float repairSpeedX_ = 10.f;
     std::uint32_t repairOffset_ = 0;
     std::uint32_t repairTick_ = 0;
     std::uint32_t repairBestTick_ = 0;

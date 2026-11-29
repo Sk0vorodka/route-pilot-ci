@@ -290,12 +290,17 @@ void GameSession::scanHazardsAhead() {
 
 float GameSession::hazardDistance(float x, float y) const {
     float best = 1000.f;
+    m_lastHazardY = y;
     for (auto const& hazard : m_hazards) {
         if (hazard.x + hazard.w < x - 60.f) continue;
         if (hazard.x > x + 400.f) break;
         const float dx = std::max({hazard.x - x, 0.f, x - (hazard.x + hazard.w)});
         const float dy = std::max({hazard.y - y, 0.f, y - (hazard.y + hazard.h)});
-        best = std::min(best, std::sqrt(dx * dx + dy * dy));
+        const auto dist = std::sqrt(dx * dx + dy * dy);
+        if (dist < best) {
+            best = dist;
+            m_lastHazardY = hazard.y + hazard.h * 0.5f;
+        }
         if (best <= 0.f) break;
     }
     return best;
@@ -579,7 +584,18 @@ Observation GameSession::observe() const {
     result.ringTouch = p->m_touchedRing;
     result.padTouch = p->m_touchedPad;
     updateEffectProximity(result);
+    // Exact effect positions let repair place a flip N units before the pad,
+    // converted to ticks by the measured horizontal speed.
+    for (auto const& effect : m_effectObjects) {
+        if (effect.x < result.x - 30.f || effect.x > result.x + 300.f) continue;
+        if (effect.id == 35 || effect.id == 67 || effect.id == 140) {
+            if (result.nextPadX < 0.f) { result.nextPadX = effect.x; result.nextPadY = effect.y; }
+        } else if (result.nextOrbX < 0.f) {
+            result.nextOrbX = effect.x; result.nextOrbY = effect.y;
+        }
+    }
     result.hazardDist = hazardDistance(static_cast<float>(result.x), static_cast<float>(result.y));
+    result.hazardY = m_lastHazardY;
     if (!result.alive && m_lastDeath.valid && m_lastDeath.tick == m_tick) {
         result.deathTick = m_lastDeath.tick;
         result.killerId = m_lastDeath.objectId;

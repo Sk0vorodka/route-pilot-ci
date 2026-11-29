@@ -21,6 +21,9 @@ struct Observation {
     bool padNear = false; // A pad is in activation range; try its trajectory first.
     bool ringTouch = false; // Native m_touchedRing this tick: exact contact anchor.
     bool padTouch = false; // Native m_touchedPad this tick: exact contact anchor.
+    float nextPadX = -1.f, nextPadY = 0.f; // Nearest pad ahead (exact repair anchor).
+    float nextOrbX = -1.f, nextOrbY = 0.f; // Nearest orb ahead (exact repair anchor).
+    float hazardY = 0.f; // Center Y of the hazard that produced hazardDist.
     float hazardDist = 1000.f; // Nearest hazard distance, for flying-mode safety ordering.
     std::uint32_t deathTick = 0; // Exact native tick of this step's death, if reported.
     int killerId = -1; // Object ID that killed the player on this step, if known.
