@@ -64,6 +64,12 @@ std::vector<NativeCase> const& nativeCases() {
         make("ball-pad-avoid", settings(2) + course(
             object(35, 240, 105) + spikes() + object(1, 450, 225) +
             object(1, 480, 225) + object(1, 510, 225)), 2),
+        // Exact Nightmare 14.9% layout: pad on the block's underside, a spike
+        // ceiling above it and a spike floor below. Touching the pad is fatal.
+        make("nightmare-pad", settings(2) + course(
+            object(1, 240, 195) + object(35, 240, 178) +
+            object(39, 240, 234) + object(39, 270, 234) + object(39, 300, 234) +
+            object(39, 240, 6) + object(39, 270, 6) + object(39, 300, 6)), 2),
         make("gravity-portal", settings(0) + course(object(11, 240, 105) + object(8, 450, 285)), 0),
         make("mini-portal", settings(0) + course(object(101, 240, 105) + wall()), 0),
         make("speed-portal", settings(0) + course(object(202, 240, 105) + spikes()), 0),

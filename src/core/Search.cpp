@@ -157,7 +157,7 @@ public:
                 finish(SearchStatus::BudgetExceeded);
             } else {
                 constexpr std::size_t maxPrefix = 8192;
-                const auto queued = std::min<std::size_t>(settings_.maxRepairAttempts, 512);
+                const auto queued = std::min<std::size_t>(settings_.maxRepairAttempts, 192);
                 const auto reserve = 3 * queued *
                     (sizeof(Route) + maxPrefix * sizeof(Action)) + 3 * maxPrefix;
                 if (!memory_.fits(reserve)) {
@@ -495,7 +495,7 @@ private:
             repairMultiRound_ * 0x85ebca6bu));
         const std::array<std::uint32_t, 8> durations{1, 2, 4, 8, 16, 32, 64, 128};
         for (std::size_t candidate = 0; candidate < 256 &&
-             repairQueue_.size() < std::min<std::size_t>(settings_.maxRepairAttempts, 512); ++candidate) {
+             repairQueue_.size() < std::min<std::size_t>(settings_.maxRepairAttempts, 192); ++candidate) {
             if (repairQueueFull()) return;
             auto frames = repairFrames_;
             const auto changes = 2 + candidate % 3;
@@ -555,7 +555,7 @@ private:
     }
 
     void enqueueRepair(Route candidate) {
-        if (repairQueue_.size() >= std::min<std::size_t>(settings_.maxRepairAttempts, 512)) return;
+        if (repairQueue_.size() >= std::min<std::size_t>(settings_.maxRepairAttempts, 192)) return;
         if (candidate.empty() || candidate == repairCandidate_ ||
             repairAttempted_.contains(repairHash(candidate)) ||
             std::find(repairQueue_.begin() + repairQueueIndex_, repairQueue_.end(), candidate) != repairQueue_.end()) {
@@ -566,7 +566,7 @@ private:
     }
 
     bool repairQueueFull() const {
-        return repairQueue_.size() >= std::min<std::size_t>(settings_.maxRepairAttempts, 512);
+        return repairQueue_.size() >= std::min<std::size_t>(settings_.maxRepairAttempts, 192);
     }
 
     void generateRepairs() {
@@ -586,12 +586,16 @@ private:
                 enqueueRepair(compress(frames));
             }
             // Avoidance pulses: some pads/orbs must NOT be touched at all (a
-            // yellow pad that launches into spikes). A short gravity flip well
-            // before contact lets the trajectory clear the object completely.
+            // yellow pad that launches into spikes). Anchor at the best tick
+            // reached before the death, NOT at the first contact of the run:
+            // an unrelated earlier orb must not move these pulses away from
+            // the actual lethal pad. A short gravity flip before the death
+            // lets the trajectory clear the object completely.
+            const auto deathAnchor = repairBestTick_;
             for (std::uint32_t lead : {4u, 8u, 12u, 16u, 24u, 32u, 48u, 64u}) {
-                if (anchor <= lead + 1) continue;
+                if (deathAnchor <= lead + 1) continue;
                 for (std::uint32_t length : {1u, 3u}) {
-                    const auto start = anchor - lead - 1;
+                    const auto start = deathAnchor - lead - 1;
                     if (repairQueueFull()) return;
                     auto frames = repairFrames_;
                     if (start > 0) frames[start - 1] = 0;
