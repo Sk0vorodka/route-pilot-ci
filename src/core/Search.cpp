@@ -223,11 +223,19 @@ public:
         return status_ == SearchStatus::Solved ? route_ : empty;
     }
     Route bestRoute() const {
-        std::uint32_t hillTicks = 0;
-        for (auto const& action : hillBest_) hillTicks += action.ticks;
-        if (hillTicks > repairBestTick_) return hillBest_;
-        if (!repairFrames_.empty()) return compress(repairFrames_);
-        return bestBeamRoute_;
+        const auto ticks = [](Route const& route) {
+            std::uint64_t total = 0;
+            for (auto const& action : route) total += action.ticks;
+            return total;
+        };
+        Route best = bestBeamRoute_;
+        auto bestTicks = ticks(best);
+        if (repairFrames_.size() > bestTicks) {
+            best = compress(repairFrames_);
+            bestTicks = repairFrames_.size();
+        }
+        if (ticks(hillBest_) > bestTicks) return hillBest_;
+        return best;
     }
 
 private:
@@ -265,6 +273,10 @@ private:
                 if (sim_.restore(repairBaseSnapshot_)) {
                     repairUsedSnapshot_ = true;
                     repairTick_ = repairBaseTick_;
+                    const auto groundedPrefix = std::min<std::size_t>(
+                        repairBaseTick_, repairBestGroundedFrames_.size());
+                    repairGroundedFrames_.assign(repairBestGroundedFrames_.begin(),
+                        repairBestGroundedFrames_.begin() + groundedPrefix);
                     repairIndex_ = 0;
                     repairOffset_ = 0;
                     while (repairIndex_ < repairCandidate_.size() &&
@@ -284,6 +296,7 @@ private:
                 repairSnapshotsDisabled_ = true;
             }
             repairUsedSnapshot_ = false;
+            repairGroundedFrames_.clear();
             if (!sim_.reset()) {
                 finish(SearchStatus::SimulatorError);
             } else {
@@ -565,7 +578,8 @@ private:
             repairAttempted_.clear();
             repairCandidate_.clear();
             repairTail_.clear();
-            repairFrames_.clear();
+            // Keep repairFrames_: it is the deepest verified prefix and the
+            // caller may need it as a chunk seed after the local search exits.
             releaseRepairReservation();
             stats_.repairActive = false;
             stats_.repairQueueSize = 0;
@@ -612,6 +626,7 @@ private:
         repairIndex_ = 0;
         repairOffset_ = 0;
         repairTick_ = 0;
+        repairGroundedFrames_.clear();
         repairContactTick_ = 0;
         repairTouchTick_ = 0;
         repairPrevTick_ = 0;
@@ -651,6 +666,7 @@ private:
 
     void generateRepairs() {
         const auto anchor = repairTouchTick_ ? repairTouchTick_ : repairContactTick_;
+        if (last_.mode == 2) generateBallContactRepairs();
         if (tapDriven(last_.mode)) {
             generateEdgeSweep();
             generateContactAndPulses(anchor);
@@ -685,6 +701,58 @@ private:
             if (back > reach) break;
             if (repairQueueFull()) return;
             enqueueEdge(death - back - 1, 2);
+        }
+    }
+
+    void generateBallContactRepairs() {
+        const auto death = repairBestTick_;
+        const auto count = std::min<std::size_t>(death, repairBestGroundedFrames_.size());
+        if (count < 2) return;
+
+        // Grounded frames are states after each input tick. A transition at i
+        // therefore identifies the zero-based input tick that crossed the edge.
+        std::vector<std::uint32_t> landings;
+        std::optional<std::uint32_t> takeoff;
+        for (std::size_t i = 1; i < count; ++i) {
+            const bool before = repairBestGroundedFrames_[i - 1];
+            const bool now = repairBestGroundedFrames_[i];
+            if (now && !before) landings.push_back(static_cast<std::uint32_t>(i));
+            if (!now && before) takeoff = static_cast<std::uint32_t>(i);
+        }
+
+        // Mid-air ball presses can be buffered until contact. Try a real edge
+        // before and through each recent landing, plus releasing an old held
+        // input so it cannot swallow that edge.
+        const auto first = landings.size() > 3 ? landings.size() - 3 : 0;
+        for (auto index = landings.size(); index-- > first;) {
+            const auto contact = landings[index];
+            if (contact >= death || death - contact > 512) continue;
+            for (std::uint32_t lead : {0u, 1u, 2u, 4u, 8u, 16u, 32u}) {
+                if (lead > contact) continue;
+                if (repairQueueFull()) return;
+                enqueueEdge(contact - lead, lead + 2);
+            }
+            for (std::uint32_t span : {2u, 4u, 8u, 16u}) {
+                if (repairQueueFull()) return;
+                const auto start = contact > span ? contact - span : 0;
+                enqueueRelease(start, contact);
+            }
+        }
+
+        // The ceiling edge is a takeoff, not a landing: the last grounded input
+        // is the final opportunity to flip before rising into the next spikes.
+        if (takeoff && *takeoff < death && death - *takeoff <= 512) {
+            const auto edge = *takeoff;
+            for (std::uint32_t lead : {0u, 1u, 2u, 4u, 8u, 16u, 32u}) {
+                if (lead > edge) continue;
+                if (repairQueueFull()) return;
+                enqueueEdge(edge - lead, lead + 1);
+            }
+            for (std::uint32_t span : {2u, 4u, 8u, 16u}) {
+                if (repairQueueFull()) return;
+                const auto start = edge > span ? edge - span : 0;
+                enqueueRelease(start, edge);
+            }
         }
     }
 
@@ -765,6 +833,15 @@ private:
         enqueueRepair(compress(frames));
     }
 
+    // Clear a held span without introducing a new press at the contact.
+    void enqueueRelease(std::uint32_t start, std::uint32_t end) {
+        auto frames = repairFrames_;
+        if (start >= frames.size()) return;
+        const auto finish = std::min<std::size_t>(end, frames.size());
+        std::fill(frames.begin() + start, frames.begin() + finish, 0);
+        enqueueRepair(compress(frames));
+    }
+
     void finishRepairCandidate() {
         auto history = repairHistory(repairTick_);
         if (settings_.onRepairProbe) {
@@ -823,6 +900,7 @@ private:
             repairMultiRound_ = 0;
             stats_.repairBestTick = repairBestTick_;
             repairFrames_ = flatten(history);
+            repairBestGroundedFrames_ = repairGroundedFrames_;
             repairBaseHash_ = repairHash(compress(repairFrames_));
             releaseRepairBaseSnapshot();
             std::vector<Route> alternatives;
@@ -885,6 +963,7 @@ private:
         }
         last_ = sim_.step(mask);
         ++repairTick_;
+        repairGroundedFrames_.push_back(last_.grounded);
         // One snapshot per best history, captured on the way through a full
         // replay; later candidates in this round can start from it instead.
         if (!repairUsedSnapshot_ && !repairSnapshotsDisabled_ && !repairBaseSnapshot_ &&
@@ -1746,6 +1825,8 @@ private:
     std::vector<Route> repairQueue_;
     std::unordered_set<std::uint64_t> repairAttempted_;
     std::vector<std::uint8_t> repairFrames_;
+    std::vector<bool> repairGroundedFrames_;
+    std::vector<bool> repairBestGroundedFrames_;
     std::size_t repairReservedBytes_ = 0;
     std::size_t repairIndex_ = 0;
     std::size_t repairQueueIndex_ = 0;

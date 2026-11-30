@@ -772,6 +772,47 @@ void repairStagnationAndFanoutBounds() {
     CHECK(bounded.stats().memoryBytes == 0);
 }
 
+void bestRepairPrefixSurvivesRepairExit() {
+    Toy sim{[](World& world, std::uint8_t mask) {
+        world.observation.progress = static_cast<float>(world.tick);
+        world.observation.alive = mask == 0 && world.tick < 12;
+    }};
+    SearchSettings settings;
+    settings.repairWarmStart = true;
+    settings.hillClimb = false;
+    settings.maxRepairAttempts = 0;
+    settings.maxRunTicks = 30;
+    Search search(sim, settings);
+    for (int i = 0; i < 40 && search.stats().repairActive; ++i) search.pump(std::size_t{1});
+    CHECK(!search.stats().repairActive);
+    CHECK(search.bestRoute() == Route{{0, 12}});
+    search.cancel();
+}
+
+void ballLandingHoldRepair() {
+    Toy sim{[](World& world, std::uint8_t mask) {
+        auto& obs = world.observation;
+        obs.mode = 2;
+        obs.grounded = world.tick >= 5 && world.tick <= 8;
+        // Only a press already held before the landing is accepted. A tap on
+        // the landing tick itself reproduces the buffered-input failure.
+        if (world.tick == 5 && mask == 1 && world.held == 1) world.decoy = true;
+        obs.progress = 100.0f * static_cast<float>(world.tick) / 120.0f;
+        obs.alive = world.tick < 120 || world.decoy;
+        obs.complete = world.tick == 120 && world.decoy;
+    }};
+    sim.initial.mode = 2;
+    SearchSettings settings;
+    settings.repairWarmStart = true;
+    settings.hillClimb = false;
+    settings.maxRepairAttempts = 64;
+    settings.maxRunTicks = 120;
+    Search search(sim, settings);
+    CHECK(run(search) == SearchStatus::Solved);
+    CHECK(search.stats().repairAttempts <= 2);
+    CHECK(search.solution() == Route{{0, 3}, {1, 3}, {0, 114}});
+}
+
 void orbPriorityOrder() {
     const auto makeSim = [] {
         auto sim = exact({1, 1});
@@ -860,6 +901,8 @@ int main() {
     emptyCourseNeedsNoInput();
     deathGuidedLookahead();
     repairStagnationAndFanoutBounds();
+    bestRepairPrefixSurvivesRepairExit();
+    ballLandingHoldRepair();
     orbPriorityOrder();
     nondeterministicPrefixFailures();
     std::cout << "All Route Pilot search tests passed\n";

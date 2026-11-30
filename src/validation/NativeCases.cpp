@@ -70,6 +70,13 @@ std::vector<NativeCase> const& nativeCases() {
             object(1, 240, 195) + object(35, 240, 178) +
             object(39, 240, 234) + object(39, 270, 234) + object(39, 300, 234) +
             object(39, 240, 6) + object(39, 270, 6) + object(39, 300, 6)), 2),
+        // Nightmare 9.8% pattern: an upside-down ball leaves the ceiling and
+        // rises into small spikes unless it flips on the last grounded ticks.
+        make("nightmare-ceiling-edge", settings(2, true) + course(
+            object(1, 90, 315) + object(1, 120, 315) + object(1, 150, 315) +
+            object(1, 180, 315) + object(1, 210, 315) + object(1, 240, 315) +
+            object(1, 270, 315) + object(35, 240, 298) + object(35, 270, 298) +
+            object(39, 300, 324) + object(39, 330, 324) + object(39, 360, 324)), 2),
         make("gravity-portal", settings(0) + course(object(11, 240, 105) + object(8, 450, 285)), 0),
         make("mini-portal", settings(0) + course(object(101, 240, 105) + wall()), 0),
         make("speed-portal", settings(0) + course(object(202, 240, 105) + spikes()), 0),
