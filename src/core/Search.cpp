@@ -755,6 +755,13 @@ private:
                 if (repairQueueFull()) return;
                 enqueueEdge(contact - lead, lead + 2);
             }
+            // Some ceilings need a flip without carrying a held input through
+            // the next contact. Offer the same anchors as single-tick taps.
+            for (std::uint32_t lead : {0u, 1u, 2u, 4u, 8u, 16u, 32u}) {
+                if (lead > contact) continue;
+                if (repairQueueFull()) return;
+                enqueueEdge(contact - lead, 1);
+            }
             for (std::uint32_t span : {2u, 4u, 8u, 16u}) {
                 if (repairQueueFull()) return;
                 const auto start = contact > span ? contact - span : 0;
@@ -770,6 +777,11 @@ private:
                 if (lead > edge) continue;
                 if (repairQueueFull()) return;
                 enqueueEdge(edge - lead, lead + 1);
+            }
+            for (std::uint32_t lead : {0u, 1u, 2u, 4u, 8u, 16u, 32u}) {
+                if (lead > edge) continue;
+                if (repairQueueFull()) return;
+                enqueueEdge(edge - lead, 1);
             }
             for (std::uint32_t span : {2u, 4u, 8u, 16u}) {
                 if (repairQueueFull()) return;

@@ -1,3 +1,8 @@
+# v0.10.3
+
+* Added single-tick ball flips around recent landings and ceiling takeoffs, alongside the existing hold-through-contact repairs.
+* Added a separate regression test for a landing that accepts only a one-tick tap.
+
 # v0.10.2
 
 * Ball contact repairs now escalate only after 48 non-improving candidates on the same best prefix, preserving the classic repair route through early sections.

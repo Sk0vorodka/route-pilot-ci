@@ -816,6 +816,31 @@ void ballLandingHoldRepair() {
     CHECK(search.solution() == Route{{0, 128}, {1, 3}, {0, 169}});
 }
 
+void ballLandingTapRepair() {
+    Toy sim{[](World& world, std::uint8_t mask) {
+        auto& obs = world.observation;
+        obs.mode = 2;
+        obs.grounded = world.tick >= 130 && world.tick <= 133;
+        if (world.tick == 130 && mask == 1 && world.held == 0) world.decoy = true;
+        // A hold through this contact must not count as the required tap.
+        if (world.tick == 131 && mask == 1) world.decoy = false;
+        obs.progress = 100.0f * static_cast<float>(world.tick) / 300.0f;
+        obs.alive = world.tick < 300 || world.decoy;
+        obs.complete = world.tick == 300 && world.decoy;
+    }};
+    sim.initial.mode = 2;
+    SearchSettings settings;
+    settings.repairWarmStart = true;
+    settings.hillClimb = false;
+    settings.maxRepairAttempts = 64;
+    settings.maxRunTicks = 300;
+    Search search(sim, settings);
+    CHECK(run(search) == SearchStatus::Solved);
+    CHECK(sim.captures > 0 && sim.restores > 0);
+    CHECK(search.stats().repairAttempts == 56); // Seven holds, then the first tap.
+    CHECK(search.solution() == Route{{0, 129}, {1, 1}, {0, 170}});
+}
+
 void orbPriorityOrder() {
     const auto makeSim = [] {
         auto sim = exact({1, 1});
@@ -906,6 +931,7 @@ int main() {
     repairStagnationAndFanoutBounds();
     bestRepairPrefixSurvivesRepairExit();
     ballLandingHoldRepair();
+    ballLandingTapRepair();
     orbPriorityOrder();
     nondeterministicPrefixFailures();
     std::cout << "All Route Pilot search tests passed\n";
