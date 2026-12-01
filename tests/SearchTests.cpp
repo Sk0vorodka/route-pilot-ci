@@ -813,6 +813,11 @@ void ballLandingHoldRepair() {
     // uses the fast path and then requires a clean full-prefix confirmation.
     CHECK(sim.captures > 0 && sim.restores > 0);
     CHECK(search.stats().repairAttempts <= 2);
+    std::cout << "Ball landing solution:";
+    for (auto const& action : search.solution()) {
+        std::cout << ' ' << static_cast<int>(action.mask) << '/' << action.ticks;
+    }
+    std::cout << '\n';
     CHECK(search.solution() == Route{{0, 128}, {1, 3}, {0, 269}});
 }
 
