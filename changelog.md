@@ -1,3 +1,10 @@
+# v0.10.1
+
+* Ball repairs now target real landing and ceiling-contact transitions, including holds through contact and release alternatives.
+* Chunk restarts retain the deepest repair prefix instead of losing their seed when local repair exits.
+* Full-prefix confirmation after a snapshot fast path resets all route cursors, preventing early deaths from being accepted as deeper prefixes.
+* Added the Nightmare ceiling-edge native fixture; Self Test now covers 29 cases.
+
 # v0.10.0
 
 * Hazard and wall clearance now guides flying modes (ship, UFO, wave, swing) through corridors.
