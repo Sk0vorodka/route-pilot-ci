@@ -793,24 +793,27 @@ void ballLandingHoldRepair() {
     Toy sim{[](World& world, std::uint8_t mask) {
         auto& obs = world.observation;
         obs.mode = 2;
-        obs.grounded = world.tick >= 5 && world.tick <= 8;
+        obs.grounded = world.tick >= 130 && world.tick <= 133;
         // Only a press already held before the landing is accepted. A tap on
         // the landing tick itself reproduces the buffered-input failure.
-        if (world.tick == 5 && mask == 1 && world.held == 1) world.decoy = true;
-        obs.progress = 100.0f * static_cast<float>(world.tick) / 120.0f;
-        obs.alive = world.tick < 120 || world.decoy;
-        obs.complete = world.tick == 120 && world.decoy;
+        if (world.tick == 130 && mask == 1 && world.held == 1) world.decoy = true;
+        obs.progress = 100.0f * static_cast<float>(world.tick) / 300.0f;
+        obs.alive = world.tick < 300 || world.decoy;
+        obs.complete = world.tick == 300 && world.decoy;
     }};
     sim.initial.mode = 2;
     SearchSettings settings;
     settings.repairWarmStart = true;
     settings.hillClimb = false;
     settings.maxRepairAttempts = 64;
-    settings.maxRunTicks = 120;
+    settings.maxRunTicks = 300;
     Search search(sim, settings);
     CHECK(run(search) == SearchStatus::Solved);
+    // The winning edit is after the snapshot at tick 108, so completion first
+    // uses the fast path and then requires a clean full-prefix confirmation.
+    CHECK(sim.captures > 0 && sim.restores > 0);
     CHECK(search.stats().repairAttempts <= 2);
-    CHECK(search.solution() == Route{{0, 3}, {1, 3}, {0, 114}});
+    CHECK(search.solution() == Route{{0, 128}, {1, 3}, {0, 269}});
 }
 
 void orbPriorityOrder() {

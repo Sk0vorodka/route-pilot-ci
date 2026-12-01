@@ -296,6 +296,16 @@ private:
                 repairSnapshotsDisabled_ = true;
             }
             repairUsedSnapshot_ = false;
+            // A fast-path improvement/completion is replayed from zero for
+            // confirmation. Reset every per-attempt cursor, not only the
+            // simulator; otherwise the old death tick and tail are counted a
+            // second time and an early death can look like a deeper prefix.
+            repairIndex_ = 0;
+            repairOffset_ = 0;
+            repairTick_ = 0;
+            repairTail_.clear();
+            repairContactTick_ = 0;
+            repairTouchTick_ = 0;
             repairGroundedFrames_.clear();
             if (!sim_.reset()) {
                 finish(SearchStatus::SimulatorError);
