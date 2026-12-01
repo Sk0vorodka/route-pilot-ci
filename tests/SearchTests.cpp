@@ -812,7 +812,7 @@ void ballLandingHoldRepair() {
     // The winning edit is after the snapshot at tick 108, so completion first
     // uses the fast path and then requires a clean full-prefix confirmation.
     CHECK(sim.captures > 0 && sim.restores > 0);
-    CHECK(search.stats().repairAttempts <= 2);
+    CHECK(search.stats().repairAttempts == 50); // Classic repairs first, contact escalation after 48 misses.
     CHECK(search.solution() == Route{{0, 128}, {1, 3}, {0, 169}});
 }
 

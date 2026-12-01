@@ -674,9 +674,9 @@ private:
         return mode == 2 || mode == 3 || mode == 4 || mode == 6 || mode == 7;
     }
 
-    void generateRepairs() {
+    void generateRepairs(bool includeBallContacts) {
         const auto anchor = repairTouchTick_ ? repairTouchTick_ : repairContactTick_;
-        if (last_.mode == 2) generateBallContactRepairs();
+        if (includeBallContacts && last_.mode == 2) generateBallContactRepairs();
         if (tapDriven(last_.mode)) {
             generateEdgeSweep();
             generateContactAndPulses(anchor);
@@ -686,6 +686,19 @@ private:
         if (anchor > 1 && repairBestTick_ > 1) generateContactAndPulses(anchor);
         generateGeneralRepairs();
         generateEdgeSweep();
+    }
+
+    void noteRepairNonImprovement() {
+        if (repairSinceImprove_ != std::numeric_limits<std::size_t>::max()) {
+            ++repairSinceImprove_;
+        }
+        // Keep the original repair order while it is making progress. Contact
+        // repairs are an escalation for a proven local stall, not the default:
+        // an early shallow landing edit can otherwise displace a better route.
+        if (last_.mode != 2 || repairSinceImprove_ != 48 || repairBestTick_ > 8192) return;
+        repairQueue_.erase(repairQueue_.begin() + repairQueueIndex_, repairQueue_.end());
+        stats_.repairQueueSize = repairQueue_.size() - repairQueueIndex_;
+        generateRepairs(true);
     }
 
     void generateEdgeSweep() {
@@ -900,11 +913,13 @@ private:
             // trusting snapshots on this level and move to the next candidate.
             repairConfirmFullReplay_ = false;
             repairSnapshotsDisabled_ = true;
+            noteRepairNonImprovement();
             beginNextRepair();
             return;
         }
         repairConfirmFullReplay_ = false;
         if (improved) {
+            repairSinceImprove_ = 0;
             repairBestProgress_ = score;
             repairBestTick_ = repairTick_;
             repairMultiRound_ = 0;
@@ -921,11 +936,13 @@ private:
             repairQueueIndex_ = 0;
             stats_.repairQueueSize = 0;
             if (repairBestTick_ <= 8192) {
-                generateRepairs();
+                generateRepairs(false);
                 // Preserve earlier alternatives for backtracking instead of
                 // committing to the newest improved prefix unconditionally.
                 for (auto& alternative : alternatives) enqueueRepair(std::move(alternative));
             }
+        } else {
+            noteRepairNonImprovement();
         }
         beginNextRepair();
     }
@@ -1841,6 +1858,7 @@ private:
     std::size_t repairIndex_ = 0;
     std::size_t repairQueueIndex_ = 0;
     std::size_t repairAttempts_ = 0;
+    std::size_t repairSinceImprove_ = 0;
     std::uint32_t repairMultiRound_ = 0;
     std::uint32_t repairContactTick_ = 0;
     std::uint32_t repairTouchTick_ = 0;

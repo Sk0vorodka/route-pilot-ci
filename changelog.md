@@ -1,3 +1,8 @@
+# v0.10.2
+
+* Ball contact repairs now escalate only after 48 non-improving candidates on the same best prefix, preserving the classic repair route through early sections.
+* The landing regression test covers both delayed contact escalation and full-prefix confirmation from a snapshot.
+
 # v0.10.1
 
 * Ball repairs now target real landing and ceiling-contact transitions, including holds through contact and release alternatives.
