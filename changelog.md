@@ -1,3 +1,8 @@
+# v0.10.5
+
+* Checkpoint rollback now rejects the exact abandoned death outcome instead of repeatedly accepting the same dead-end frontier.
+* The backtrack regression test also verifies that a restored prefix does not immediately return to the failed outcome.
+
 # v0.10.4
 
 * Repair now restores up to six earlier checkpoints when a locally deeper route becomes a dead end, with at most four rollbacks per frontier.

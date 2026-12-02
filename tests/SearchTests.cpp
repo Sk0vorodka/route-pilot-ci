@@ -810,6 +810,11 @@ void repairBacktracksPreserveDeepestRoute() {
     std::uint32_t bestTicks = 0;
     for (auto const& action : search.bestRoute()) bestTicks += action.ticks;
     CHECK(bestTicks == 250); // The working prefix rolled back, the chunk seed did not.
+    for (int i = 0; i < 4000 && active(search.status()) && search.stats().repairActive; ++i) {
+        search.pump(std::size_t{64});
+    }
+    CHECK(search.stats().repairBestTick == 100); // Do not reaccept the abandoned 250-tick outcome.
+    CHECK(search.stats().repairBacktracks == 1);
     search.cancel();
 }
 
