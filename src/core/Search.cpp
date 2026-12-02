@@ -158,10 +158,11 @@ public:
                 finish(SearchStatus::BudgetExceeded);
             } else {
                 const std::size_t maxPrefix = settings_.maxRepairPrefixTicks;
-                constexpr std::size_t maxRouteActions = MaxRepairRouteActions;
+                const std::size_t routeActionBudget = maxPrefix == 8192
+                    ? maxPrefix : MaxRepairRouteActions;
                 const auto queued = std::min<std::size_t>(settings_.maxRepairAttempts, 192);
                 const auto reserve = 3 * queued *
-                    (sizeof(Route) + maxRouteActions * sizeof(Action)) + 10 * maxPrefix;
+                    (sizeof(Route) + routeActionBudget * sizeof(Action)) + 10 * maxPrefix;
                 if (!memory_.fits(reserve)) {
                     finish(SearchStatus::BudgetExceeded);
                 } else {
