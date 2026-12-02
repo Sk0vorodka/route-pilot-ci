@@ -2,6 +2,7 @@
 
 * Checkpoint rollback now rejects the exact abandoned death outcome instead of repeatedly accepting the same dead-end frontier.
 * The backtrack regression test also verifies that a restored prefix does not immediately return to the failed outcome.
+* Rollbacks are restricted to prefixes of at least 1024 ticks so short routes keep the cheaper beam fallback.
 
 # v0.10.4
 

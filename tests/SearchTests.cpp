@@ -792,28 +792,28 @@ void bestRepairPrefixSurvivesRepairExit() {
 void repairBacktracksPreserveDeepestRoute() {
     Toy sim{[](World& world, std::uint8_t mask) {
         world.observation.progress = static_cast<float>(world.tick);
-        world.observation.alive = world.tick < 100 ||
-            (world.tick == 100 && mask == 1) ||
-            (world.tick > 100 && world.tick < 250);
+        world.observation.alive = world.tick < 500 ||
+            (world.tick == 500 && mask == 1) ||
+            (world.tick > 500 && world.tick < 1250);
     }};
     SearchSettings settings;
     settings.repairWarmStart = true;
     settings.hillClimb = false;
-    settings.maxRunTicks = 300;
+    settings.maxRunTicks = 1500;
     Search search(sim, settings);
-    for (int i = 0; i < 20000 && active(search.status()) &&
+    for (int i = 0; i < 100000 && active(search.status()) &&
          search.stats().repairBacktracks == 0; ++i) {
-        search.pump(std::size_t{64});
+        search.pump(std::size_t{256});
     }
     CHECK(search.stats().repairBacktracks == 1);
-    CHECK(search.stats().repairBestTick == 100);
+    CHECK(search.stats().repairBestTick == 500);
     std::uint32_t bestTicks = 0;
     for (auto const& action : search.bestRoute()) bestTicks += action.ticks;
-    CHECK(bestTicks == 250); // The working prefix rolled back, the chunk seed did not.
+    CHECK(bestTicks == 1250); // The working prefix rolled back, the chunk seed did not.
     for (int i = 0; i < 4000 && active(search.status()) && search.stats().repairActive; ++i) {
         search.pump(std::size_t{64});
     }
-    CHECK(search.stats().repairBestTick == 100); // Do not reaccept the abandoned 250-tick outcome.
+    CHECK(search.stats().repairBestTick == 500); // Do not reaccept the abandoned 1250-tick outcome.
     CHECK(search.stats().repairBacktracks == 1);
     search.cancel();
 }

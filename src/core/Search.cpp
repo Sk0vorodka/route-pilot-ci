@@ -597,7 +597,9 @@ private:
     }
 
     bool restoreRepairCheckpoint() {
-        if (repairCheckpoints_.empty() || repairBacktracks_ >= 4) return false;
+        // On short prefixes a normal beam restart is cheaper than replaying a
+        // checkpoint tree. Rollbacks are for established long-route dead ends.
+        if (repairBestTick_ < 1024 || repairCheckpoints_.empty() || repairBacktracks_ >= 4) return false;
         if (repairBestTick_) repairFailedOutcomes_.insert(repairBestOutcomeKey_);
         auto checkpoint = std::move(repairCheckpoints_.back());
         repairCheckpoints_.pop_back();
