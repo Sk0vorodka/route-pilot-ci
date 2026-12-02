@@ -55,6 +55,7 @@ struct Toy final : Simulator {
     Observation observe() const override { return world.observation; }
     std::shared_ptr<Snapshot> capture() override {
         ++captures;
+        captureTicks.push_back(world.tick);
         return captureWorks ? std::make_shared<Saved>(*this, world) : nullptr;
     }
     bool restore(std::shared_ptr<Snapshot> const& snapshot) override {
@@ -100,6 +101,7 @@ struct Toy final : Simulator {
     std::size_t snapshotBytes = sizeof(Saved);
     std::size_t live = 0, peak = 0;
     std::size_t captures = 0, restores = 0, resets = 0, ticks = 0;
+    std::vector<std::uint32_t> captureTicks;
     std::size_t completions = 0;
     std::uint32_t maxRouteTicks = 0;
     bool available = true;
@@ -789,6 +791,25 @@ void bestRepairPrefixSurvivesRepairExit() {
     search.cancel();
 }
 
+void hillStartsFromRepairPrefix() {
+    Toy sim{[](World& world, std::uint8_t mask) {
+        world.observation.progress = static_cast<float>(world.tick);
+        world.observation.alive = mask == 0 && world.tick < 12;
+    }};
+    SearchSettings settings;
+    settings.repairWarmStart = true;
+    settings.hillClimb = true;
+    settings.maxRepairAttempts = 0;
+    settings.maxRunTicks = 20;
+    Search search(sim, settings);
+    for (int i = 0; i < 200 && active(search.status()) && sim.captureTicks.empty(); ++i) {
+        search.pump(std::size_t{64});
+    }
+    CHECK(!sim.captureTicks.empty());
+    CHECK(sim.captureTicks.back() == 11); // Live tick before the repair death, never zero.
+    search.cancel();
+}
+
 void repairBacktracksPreserveDeepestRoute() {
     Toy sim{[](World& world, std::uint8_t mask) {
         world.observation.progress = static_cast<float>(world.tick);
@@ -980,6 +1001,7 @@ int main() {
     deathGuidedLookahead();
     repairStagnationAndFanoutBounds();
     bestRepairPrefixSurvivesRepairExit();
+    hillStartsFromRepairPrefix();
     repairBacktracksPreserveDeepestRoute();
     repairRepeatedOutcomeSkipsCheckpoint();
     ballLandingHoldRepair();

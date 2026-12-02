@@ -1206,9 +1206,30 @@ private:
         } else if (!last_.alive) {
             disableHill();
         } else {
-            hillBest_.clear();
-            hillBaseTick_ = 0;
-            captureHillSnapshot();
+            auto const* seed = repairDeepestFrames_.size() > repairFrames_.size()
+                ? &repairDeepestFrames_ : &repairFrames_;
+            hillBest_ = compress(*seed);
+            // The repair history includes its fatal input. Replay only the
+            // surviving prefix, then start stochastic search from that live
+            // snapshot instead of wasting a new hill climb from tick zero.
+            hillBaseTick_ = seed->empty() ? 0 : seed->size() - 1;
+            hillBest_ = truncateHillRoute(hillBest_, hillBaseTick_);
+            hillTrueBest_ = hillBaseTick_;
+            hillFail_ = 1;
+            hillNumAway_ = 1000;
+            hillCandidateIndex_ = 0;
+            hillWinnerSteps_ = 0;
+            hillWinnerProgress_ = 0;
+            hillWinnerComplete_ = false;
+            hillWinner_.clear();
+            if (hillBaseTick_) {
+                hillReplayIndex_ = 0;
+                hillReplayOffset_ = 0;
+                hillReplayTick_ = 0;
+                phase_ = Phase::HillRebuildStep;
+            } else {
+                captureHillSnapshot();
+            }
         }
     }
 

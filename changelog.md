@@ -1,3 +1,8 @@
+# v0.10.6
+
+* Hill climb now replays the best repair prefix and captures a live snapshot one tick before the repair death instead of restarting random exploration from tick zero.
+* Added a regression test that verifies the handoff snapshot is taken at the surviving repair prefix.
+
 # v0.10.5
 
 * Repeated rollback to the same death now skips the already-used checkpoint and restores an older branch instead of spending all four rollbacks in a loop.
