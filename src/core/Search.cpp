@@ -752,13 +752,34 @@ private:
         if (repairSinceImprove_ != std::numeric_limits<std::size_t>::max()) {
             ++repairSinceImprove_;
         }
-        // Keep the original repair order while it is making progress. Contact
-        // repairs are an escalation for a proven local stall, not the default:
-        // an early shallow landing edit can otherwise displace a better route.
-        if (last_.mode != 2 || repairSinceImprove_ != 48 || repairBestTick_ > 8192) return;
-        repairQueue_.erase(repairQueue_.begin() + repairQueueIndex_, repairQueue_.end());
-        stats_.repairQueueSize = repairQueue_.size() - repairQueueIndex_;
-        generateRepairs(true);
+        // Keep the original repair order while it is making progress. Escalate
+        // only after a proven local stall, not on every early improvement.
+        if (repairSinceImprove_ != 48 || repairBestTick_ > 8192) return;
+        if (last_.mode == 2) {
+            repairQueue_.erase(repairQueue_.begin() + repairQueueIndex_, repairQueue_.end());
+            stats_.repairQueueSize = repairQueue_.size() - repairQueueIndex_;
+            generateRepairs(true);
+            return;
+        }
+        if ((last_.mode == 0 || last_.mode == 1 || last_.mode == 5) && repairBestTick_ >= 1024) {
+            repairQueue_.erase(repairQueue_.begin() + repairQueueIndex_, repairQueue_.end());
+            stats_.repairQueueSize = repairQueue_.size() - repairQueueIndex_;
+            generateLongJumpRepairs();
+            generateRepairs(false);
+        }
+    }
+
+    void generateLongJumpRepairs() {
+        const auto death = repairBestTick_;
+        // The classic queue fills with short offsets and never reaches a jump
+        // whose approach started several hundred ticks before the killer.
+        for (std::uint32_t offset : {160u, 128u, 192u, 96u, 224u, 256u, 64u, 320u}) {
+            if (offset >= death) continue;
+            for (std::uint32_t duration : {32u, 8u, 1u, 16u, 4u, 64u, 128u, 256u, 2u}) {
+                if (repairQueueFull()) return;
+                enqueueEdge(death - offset - 1, duration);
+            }
+        }
     }
 
     void generateEdgeSweep() {

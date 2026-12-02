@@ -1,3 +1,8 @@
+# v0.10.7
+
+* Cube, ship and robot repairs now add long jump windows from 64 to 320 ticks after 48 non-improving candidates on an established prefix.
+* Added a cube regression test whose only successful input is 224 ticks before the death, outside the classic short-window queue.
+
 # v0.10.6
 
 * The main Route Pilot solver now replays the best repair prefix and captures a live snapshot one tick before the repair death instead of restarting random exploration from tick zero.

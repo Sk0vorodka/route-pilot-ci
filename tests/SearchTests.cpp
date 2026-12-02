@@ -791,6 +791,31 @@ void bestRepairPrefixSurvivesRepairExit() {
     search.cancel();
 }
 
+void cubeLongJumpEscalation() {
+    Toy sim{[](World& world, std::uint8_t mask) {
+        auto& obs = world.observation;
+        if (world.tick == 1000 && mask == 1) world.decoy = true;
+        obs.progress = 100.0f * static_cast<float>(world.tick) / 1200.0f;
+        obs.alive = world.tick < 1200 || world.decoy;
+        obs.complete = world.tick == 1200 && world.decoy;
+    }};
+    SearchSettings settings;
+    settings.repairWarmStart = true;
+    settings.hillClimb = false;
+    settings.maxRepairAttempts = 128;
+    settings.maxRunTicks = 1200;
+    Search search(sim, settings);
+    CHECK(run(search) == SearchStatus::Solved);
+    CHECK(search.stats().repairAttempts <= 96);
+    std::uint32_t cursor = 0;
+    bool pressed = false;
+    for (auto const& action : search.solution()) {
+        if (cursor <= 999 && cursor + action.ticks > 999 && (action.mask & 1)) pressed = true;
+        cursor += action.ticks;
+    }
+    CHECK(cursor == 1200 && pressed);
+}
+
 void hillStartsFromRepairPrefix() {
     Toy sim{[](World& world, std::uint8_t mask) {
         world.observation.progress = static_cast<float>(world.tick);
@@ -1002,6 +1027,7 @@ int main() {
     deathGuidedLookahead();
     repairStagnationAndFanoutBounds();
     bestRepairPrefixSurvivesRepairExit();
+    cubeLongJumpEscalation();
     hillStartsFromRepairPrefix();
     repairBacktracksPreserveDeepestRoute();
     repairRepeatedOutcomeSkipsCheckpoint();
