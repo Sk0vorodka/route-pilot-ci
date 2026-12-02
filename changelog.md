@@ -1,8 +1,7 @@
 # v0.10.5
 
-* Checkpoint rollback now rejects the exact abandoned death outcome instead of repeatedly accepting the same dead-end frontier.
-* The backtrack regression test also verifies that a restored prefix does not immediately return to the failed outcome.
-* Rollbacks are restricted to prefixes of at least 1024 ticks so short routes keep the cheaper beam fallback.
+* Increased the checkpoint rollback budget from four to eight per frontier for long levels that need more alternative branches.
+* Kept the v0.10.4 route-acceptance rules: a physically identical death may still be useful on a different input route.
 
 # v0.10.4
 
