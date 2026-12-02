@@ -320,6 +320,7 @@ void SolverPopup::startBeamSearch(char const* detail, Route seed) {
     SearchSettings settings;
     settings.prefixReplay = true;
     settings.repairWarmStart = true;
+    settings.hillFromRepair = true;
     settings.seedRoute = std::move(seed);
     // Longer holds cover straight-fly segments with fewer snapshot operations.
     settings.actionTicks.push_back(64);

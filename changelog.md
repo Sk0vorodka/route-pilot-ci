@@ -1,7 +1,7 @@
 # v0.10.6
 
-* Hill climb now replays the best repair prefix and captures a live snapshot one tick before the repair death instead of restarting random exploration from tick zero.
-* Added a regression test that verifies the handoff snapshot is taken at the surviving repair prefix.
+* The main Route Pilot solver now replays the best repair prefix and captures a live snapshot one tick before the repair death instead of restarting random exploration from tick zero.
+* Added an explicit `hillFromRepair` mode and a regression test for the handoff, while legacy search scenarios retain their previous fallback behavior.
 
 # v0.10.5
 

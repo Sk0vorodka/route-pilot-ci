@@ -799,6 +799,7 @@ void hillStartsFromRepairPrefix() {
     SearchSettings settings;
     settings.repairWarmStart = true;
     settings.hillClimb = true;
+    settings.hillFromRepair = true;
     settings.maxRepairAttempts = 0;
     settings.maxRunTicks = 20;
     Search search(sim, settings);

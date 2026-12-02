@@ -1206,6 +1206,12 @@ private:
         } else if (!last_.alive) {
             disableHill();
         } else {
+            if (!settings_.hillFromRepair) {
+                hillBest_.clear();
+                hillBaseTick_ = 0;
+                captureHillSnapshot();
+                return;
+            }
             auto const* seed = repairDeepestFrames_.size() > repairFrames_.size()
                 ? &repairDeepestFrames_ : &repairFrames_;
             hillBest_ = compress(*seed);
