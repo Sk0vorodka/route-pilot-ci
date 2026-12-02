@@ -632,17 +632,17 @@ private:
 
     void beginNextRepair() {
         if (repairQueueIndex_ == repairQueue_.size() && repairBestTick_ &&
-            repairBestTick_ < settings_.maxRepairPrefixTicks && repairMultiRound_ < 2 &&
+            repairBestTick_ <= settings_.maxRepairPrefixTicks && repairMultiRound_ < 2 &&
             repairAttempts_ < settings_.maxRepairAttempts) {
             ++repairMultiRound_;
             generateMultiRepairs();
         }
         if (repairQueueIndex_ == repairQueue_.size() && repairBestTick_ &&
-            repairBestTick_ < settings_.maxRepairPrefixTicks && repairAttempts_ < settings_.maxRepairAttempts) {
+            repairBestTick_ <= settings_.maxRepairPrefixTicks && repairAttempts_ < settings_.maxRepairAttempts) {
             restoreRepairCheckpoint();
         }
         if (repairQueueIndex_ == repairQueue_.size() ||
-            repairAttempts_ >= settings_.maxRepairAttempts || repairBestTick_ >= settings_.maxRepairPrefixTicks) {
+            repairAttempts_ >= settings_.maxRepairAttempts || repairBestTick_ > settings_.maxRepairPrefixTicks) {
             // The bounded local strategy did not solve this level. Leave its
             // temporary routes behind and continue with the ordinary beam.
             releaseRepairBaseSnapshot();
@@ -757,7 +757,7 @@ private:
         }
         // Keep the original repair order while it is making progress. Escalate
         // only after a proven local stall, not on every early improvement.
-        if (repairSinceImprove_ != 48 || repairBestTick_ >= settings_.maxRepairPrefixTicks) return;
+        if (repairSinceImprove_ != 48 || repairBestTick_ > settings_.maxRepairPrefixTicks) return;
         if (last_.mode == 2) {
             repairQueue_.erase(repairQueue_.begin() + repairQueueIndex_, repairQueue_.end());
             stats_.repairQueueSize = repairQueue_.size() - repairQueueIndex_;
@@ -1042,7 +1042,7 @@ private:
             repairQueue_.clear();
             repairQueueIndex_ = 0;
             stats_.repairQueueSize = 0;
-            if (repairBestTick_ < settings_.maxRepairPrefixTicks) {
+            if (repairBestTick_ <= settings_.maxRepairPrefixTicks) {
                 generateRepairs(false);
                 // Preserve earlier alternatives for backtracking instead of
                 // committing to the newest improved prefix unconditionally.
@@ -1079,7 +1079,7 @@ private:
     }
 
     void repairStep() {
-        if (repairTick_ >= settings_.maxRunTicks || repairTick_ >= settings_.maxRepairPrefixTicks) {
+        if (repairTick_ >= settings_.maxRunTicks) {
             beginNextRepair();
             return;
         }
