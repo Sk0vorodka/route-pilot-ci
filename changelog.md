@@ -1,3 +1,9 @@
+# v0.10.8
+
+* Raised the repair prefix ceiling from 8192 to 32768 ticks, so established routes no longer fall back to random search near 37.8% of The Nightmare.
+* Bounded queued routes by 2048 actions and frame/checkpoint storage separately, keeping the larger repair budget compact.
+* Added a solve-and-confirm regression test beyond tick 8192.
+
 # v0.10.7
 
 * Cube, ship and robot repairs now add long jump windows from 64 to 320 ticks after 48 non-improving candidates on an established prefix.
