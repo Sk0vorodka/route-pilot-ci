@@ -1,8 +1,8 @@
 # v0.10.8
 
-* Raised the repair prefix ceiling from 8192 to 32768 ticks, so established routes no longer fall back to random search near 37.8% of The Nightmare.
+* The main Route Pilot solver now supports repair prefixes up to 32768 ticks, while legacy search scenarios retain the 8192-tick ceiling.
 * Bounded queued routes by 2048 actions and frame/checkpoint storage separately, keeping the larger repair budget compact.
-* Added a solve-and-confirm regression test beyond tick 8192.
+* Added a long-prefix solve regression test with snapshot capture beyond tick 8192.
 
 # v0.10.7
 

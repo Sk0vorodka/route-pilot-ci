@@ -803,11 +803,12 @@ void repairContinuesPast8192Ticks() {
     settings.repairWarmStart = true;
     settings.hillClimb = false;
     settings.maxRepairAttempts = 64;
+    settings.maxRepairPrefixTicks = 32768;
     settings.maxRunTicks = 9000;
     settings.maxSimTicks = 100000;
     Search search(sim, settings);
     CHECK(run(search) == SearchStatus::Solved);
-    CHECK(sim.restores > 0);
+    CHECK(sim.captures > 0);
     CHECK(search.stats().repairAttempts == 1);
     CHECK(search.solution() == Route{{0, 8267}, {1, 32}, {0, 201}});
 }

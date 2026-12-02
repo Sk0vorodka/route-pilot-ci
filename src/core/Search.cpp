@@ -157,7 +157,7 @@ public:
             if (settings_.maxRepairAttempts > 4096) {
                 finish(SearchStatus::BudgetExceeded);
             } else {
-                constexpr std::size_t maxPrefix = RepairMaxPrefixTicks;
+                const std::size_t maxPrefix = settings_.maxRepairPrefixTicks;
                 constexpr std::size_t maxRouteActions = MaxRepairRouteActions;
                 const auto queued = std::min<std::size_t>(settings_.maxRepairAttempts, 192);
                 const auto reserve = 3 * queued *
@@ -631,17 +631,17 @@ private:
 
     void beginNextRepair() {
         if (repairQueueIndex_ == repairQueue_.size() && repairBestTick_ &&
-            repairBestTick_ < RepairMaxPrefixTicks && repairMultiRound_ < 2 &&
+            repairBestTick_ < settings_.maxRepairPrefixTicks && repairMultiRound_ < 2 &&
             repairAttempts_ < settings_.maxRepairAttempts) {
             ++repairMultiRound_;
             generateMultiRepairs();
         }
         if (repairQueueIndex_ == repairQueue_.size() && repairBestTick_ &&
-            repairBestTick_ < RepairMaxPrefixTicks && repairAttempts_ < settings_.maxRepairAttempts) {
+            repairBestTick_ < settings_.maxRepairPrefixTicks && repairAttempts_ < settings_.maxRepairAttempts) {
             restoreRepairCheckpoint();
         }
         if (repairQueueIndex_ == repairQueue_.size() ||
-            repairAttempts_ >= settings_.maxRepairAttempts || repairBestTick_ >= RepairMaxPrefixTicks) {
+            repairAttempts_ >= settings_.maxRepairAttempts || repairBestTick_ >= settings_.maxRepairPrefixTicks) {
             // The bounded local strategy did not solve this level. Leave its
             // temporary routes behind and continue with the ordinary beam.
             releaseRepairBaseSnapshot();
@@ -756,7 +756,7 @@ private:
         }
         // Keep the original repair order while it is making progress. Escalate
         // only after a proven local stall, not on every early improvement.
-        if (repairSinceImprove_ != 48 || repairBestTick_ >= RepairMaxPrefixTicks) return;
+        if (repairSinceImprove_ != 48 || repairBestTick_ >= settings_.maxRepairPrefixTicks) return;
         if (last_.mode == 2) {
             repairQueue_.erase(repairQueue_.begin() + repairQueueIndex_, repairQueue_.end());
             stats_.repairQueueSize = repairQueue_.size() - repairQueueIndex_;
@@ -1041,7 +1041,7 @@ private:
             repairQueue_.clear();
             repairQueueIndex_ = 0;
             stats_.repairQueueSize = 0;
-            if (repairBestTick_ < RepairMaxPrefixTicks) {
+            if (repairBestTick_ < settings_.maxRepairPrefixTicks) {
                 generateRepairs(false);
                 // Preserve earlier alternatives for backtracking instead of
                 // committing to the newest improved prefix unconditionally.
@@ -1078,7 +1078,7 @@ private:
     }
 
     void repairStep() {
-        if (repairTick_ >= settings_.maxRunTicks || repairTick_ >= RepairMaxPrefixTicks) {
+        if (repairTick_ >= settings_.maxRunTicks || repairTick_ >= settings_.maxRepairPrefixTicks) {
             beginNextRepair();
             return;
         }
@@ -2013,7 +2013,6 @@ private:
     std::uint32_t repairEditRun_ = 0;
     std::uint8_t repairEditMask_ = 0;
     double repairPrevX_ = 0.0;
-    static constexpr std::uint32_t RepairMaxPrefixTicks = 32768;
     static constexpr std::size_t MaxRepairRouteActions = 2048;
     // Measured units per tick. 1x speed moves about 1.3 units per 240-Hz tick.
     static constexpr float DefaultSpeedX = 1.3f;
