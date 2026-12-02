@@ -1,7 +1,7 @@
 # v0.10.5
 
-* Increased the checkpoint rollback budget from four to eight per frontier for long levels that need more alternative branches.
-* Kept the v0.10.4 route-acceptance rules: a physically identical death may still be useful on a different input route.
+* Repeated rollback to the same death now skips the already-used checkpoint and restores an older branch instead of spending all four rollbacks in a loop.
+* Kept the v0.10.4 route-acceptance rules and four-rollback limit: a physically identical death may still be useful on a different input route.
 
 # v0.10.4
 

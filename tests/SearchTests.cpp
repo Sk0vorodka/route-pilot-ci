@@ -792,24 +792,50 @@ void bestRepairPrefixSurvivesRepairExit() {
 void repairBacktracksPreserveDeepestRoute() {
     Toy sim{[](World& world, std::uint8_t mask) {
         world.observation.progress = static_cast<float>(world.tick);
-        world.observation.alive = world.tick < 500 ||
-            (world.tick == 500 && mask == 1) ||
-            (world.tick > 500 && world.tick < 1250);
+        world.observation.alive = world.tick < 100 ||
+            (world.tick == 100 && mask == 1) ||
+            (world.tick > 100 && world.tick < 250);
     }};
     SearchSettings settings;
     settings.repairWarmStart = true;
     settings.hillClimb = false;
-    settings.maxRunTicks = 1500;
+    settings.maxRunTicks = 300;
     Search search(sim, settings);
-    for (int i = 0; i < 100000 && active(search.status()) &&
+    for (int i = 0; i < 20000 && active(search.status()) &&
          search.stats().repairBacktracks == 0; ++i) {
-        search.pump(std::size_t{256});
+        search.pump(std::size_t{64});
     }
     CHECK(search.stats().repairBacktracks == 1);
-    CHECK(search.stats().repairBestTick == 500);
+    CHECK(search.stats().repairBestTick == 100);
     std::uint32_t bestTicks = 0;
     for (auto const& action : search.bestRoute()) bestTicks += action.ticks;
-    CHECK(bestTicks == 1250); // The working prefix rolled back, the chunk seed did not.
+    CHECK(bestTicks == 250); // The working prefix rolled back, the chunk seed did not.
+    search.cancel();
+}
+
+void repairRepeatedOutcomeSkipsCheckpoint() {
+    Toy sim{[](World& world, std::uint8_t mask) {
+        world.observation.progress = static_cast<float>(world.tick);
+        world.observation.alive = world.tick < 100 ||
+            (world.tick == 100 && mask == 1) ||
+            (world.tick > 100 && world.tick < 200) ||
+            (world.tick == 200 && mask == 1) ||
+            (world.tick > 200 && world.tick < 250);
+    }};
+    SearchSettings settings;
+    settings.repairWarmStart = true;
+    settings.hillClimb = false;
+    settings.maxRunTicks = 300;
+    Search search(sim, settings);
+    for (int i = 0; i < 40000 && active(search.status()) &&
+         search.stats().repairBacktracks < 2; ++i) {
+        search.pump(std::size_t{64});
+    }
+    CHECK(search.stats().repairBacktracks == 2);
+    CHECK(search.stats().repairBestTick == 100); // The second 250 rollback skips the 200 checkpoint.
+    std::uint32_t bestTicks = 0;
+    for (auto const& action : search.bestRoute()) bestTicks += action.ticks;
+    CHECK(bestTicks == 250);
     search.cancel();
 }
 
@@ -955,6 +981,7 @@ int main() {
     repairStagnationAndFanoutBounds();
     bestRepairPrefixSurvivesRepairExit();
     repairBacktracksPreserveDeepestRoute();
+    repairRepeatedOutcomeSkipsCheckpoint();
     ballLandingHoldRepair();
     ballLandingTapRepair();
     orbPriorityOrder();

@@ -11,6 +11,7 @@
 #include <random>
 #include <stdexcept>
 #include <utility>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace pilot {
@@ -259,6 +260,7 @@ private:
         std::vector<std::uint8_t> frames;
         std::vector<bool> grounded;
         float progress = -1.f;
+        std::uint64_t outcome = 0;
     };
 
     enum class Phase { RepairReset, RepairObserve, RepairStep,
@@ -507,6 +509,21 @@ private:
         return hash;
     }
 
+    static std::uint64_t repairOutcome(std::uint32_t tick, Observation const& observation) {
+        std::uint64_t hash = 14695981039346656037ull;
+        const auto add = [&hash](std::uint64_t value) {
+            hash ^= value;
+            hash *= 1099511628211ull;
+        };
+        add(tick);
+        add(static_cast<std::uint32_t>(observation.killerId + 1));
+        add(observation.mode);
+        add(observation.upsideDown);
+        add(static_cast<std::int64_t>(std::llround(observation.x * 100.0)));
+        add(static_cast<std::int64_t>(std::llround(observation.y * 100.0)));
+        return hash;
+    }
+
     Route repairHistory(std::uint32_t ticks) const {
         Route history;
         auto remaining = ticks;
@@ -581,12 +598,16 @@ private:
     }
 
     bool restoreRepairCheckpoint() {
-        if (repairCheckpoints_.empty() || repairBacktracks_ >= 8) return false;
-        auto checkpoint = std::move(repairCheckpoints_.back());
-        repairCheckpoints_.pop_back();
+        const auto skip = repairRollbackSkips_[repairBestOutcomeKey_];
+        if (repairCheckpoints_.size() <= skip || repairBacktracks_ >= 4) return false;
+        ++repairRollbackSkips_[repairBestOutcomeKey_];
+        const auto checkpointIndex = repairCheckpoints_.size() - 1 - skip;
+        auto checkpoint = std::move(repairCheckpoints_[checkpointIndex]);
+        repairCheckpoints_.erase(repairCheckpoints_.begin() + checkpointIndex, repairCheckpoints_.end());
         repairFrames_ = std::move(checkpoint.frames);
         repairBestGroundedFrames_ = std::move(checkpoint.grounded);
         repairBestProgress_ = checkpoint.progress;
+        repairBestOutcomeKey_ = checkpoint.outcome;
         repairBestTick_ = static_cast<std::uint32_t>(repairFrames_.size());
         repairBaseHash_ = repairHash(compress(repairFrames_));
         repairMultiRound_ = 0;
@@ -951,6 +972,7 @@ private:
         }
         recordDeath(repairTick_);
         const auto score = percent(last_.progress);
+        const auto outcome = repairOutcome(repairTick_, last_);
         const bool improved = score > repairBestProgress_ + .0001f ||
             (score >= repairBestProgress_ - .0001f && repairTick_ > repairBestTick_);
         if (improved && repairUsedSnapshot_ && !repairConfirmFullReplay_) {
@@ -972,10 +994,11 @@ private:
         if (improved) {
             if (repairTick_ > repairBestTick_ && !repairFrames_.empty()) {
                 if (repairCheckpoints_.size() >= 6) repairCheckpoints_.erase(repairCheckpoints_.begin());
-                repairCheckpoints_.push_back({repairFrames_, repairBestGroundedFrames_, repairBestProgress_});
+                repairCheckpoints_.push_back({repairFrames_, repairBestGroundedFrames_, repairBestProgress_, repairBestOutcomeKey_});
             }
             repairSinceImprove_ = 0;
             repairBestProgress_ = score;
+            repairBestOutcomeKey_ = outcome;
             repairBestTick_ = repairTick_;
             repairMultiRound_ = 0;
             stats_.repairBestTick = repairBestTick_;
@@ -1914,6 +1937,8 @@ private:
     std::vector<std::uint8_t> repairFrames_;
     std::vector<std::uint8_t> repairDeepestFrames_;
     std::vector<RepairCheckpoint> repairCheckpoints_;
+    std::unordered_map<std::uint64_t, std::size_t> repairRollbackSkips_;
+    std::uint64_t repairBestOutcomeKey_ = 0;
     std::size_t repairBacktracks_ = 0;
     std::vector<bool> repairGroundedFrames_;
     std::vector<bool> repairBestGroundedFrames_;
