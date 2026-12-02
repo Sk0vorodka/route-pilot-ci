@@ -159,7 +159,7 @@ public:
                 constexpr std::size_t maxPrefix = 8192;
                 const auto queued = std::min<std::size_t>(settings_.maxRepairAttempts, 192);
                 const auto reserve = 3 * queued *
-                    (sizeof(Route) + maxPrefix * sizeof(Action)) + 3 * maxPrefix;
+                    (sizeof(Route) + maxPrefix * sizeof(Action)) + 10 * maxPrefix;
                 if (!memory_.fits(reserve)) {
                     finish(SearchStatus::BudgetExceeded);
                 } else {
@@ -230,9 +230,11 @@ public:
         };
         Route best = bestBeamRoute_;
         auto bestTicks = ticks(best);
-        if (repairFrames_.size() > bestTicks) {
-            best = compress(repairFrames_);
-            bestTicks = repairFrames_.size();
+        auto const* repairBest = repairDeepestFrames_.size() > repairFrames_.size()
+            ? &repairDeepestFrames_ : &repairFrames_;
+        if (repairBest->size() > bestTicks) {
+            best = compress(*repairBest);
+            bestTicks = repairBest->size();
         }
         if (ticks(hillBest_) > bestTicks) return hillBest_;
         return best;
@@ -251,6 +253,12 @@ private:
         Frontier frontier;
         std::pmr::vector<Trace const*> prefix;
         std::pmr::list<std::pmr::vector<Action>> rejected;
+    };
+
+    struct RepairCheckpoint {
+        std::vector<std::uint8_t> frames;
+        std::vector<bool> grounded;
+        float progress = -1.f;
     };
 
     enum class Phase { RepairReset, RepairObserve, RepairStep,
@@ -572,12 +580,43 @@ private:
         }
     }
 
+    bool restoreRepairCheckpoint() {
+        if (repairCheckpoints_.empty() || repairBacktracks_ >= 4) return false;
+        auto checkpoint = std::move(repairCheckpoints_.back());
+        repairCheckpoints_.pop_back();
+        repairFrames_ = std::move(checkpoint.frames);
+        repairBestGroundedFrames_ = std::move(checkpoint.grounded);
+        repairBestProgress_ = checkpoint.progress;
+        repairBestTick_ = static_cast<std::uint32_t>(repairFrames_.size());
+        repairBaseHash_ = repairHash(compress(repairFrames_));
+        repairMultiRound_ = 0;
+        repairSinceImprove_ = 0;
+        repairCandidate_.clear();
+        repairTail_.clear();
+        repairQueue_.clear();
+        repairQueueIndex_ = 0;
+        releaseRepairBaseSnapshot();
+        ++repairBacktracks_;
+        stats_.repairBacktracks = repairBacktracks_;
+        stats_.repairBestTick = repairBestTick_;
+        generateRepairs(false);
+        if (repairQueue_.empty() && repairAttempts_ < settings_.maxRepairAttempts) {
+            ++repairMultiRound_;
+            generateMultiRepairs();
+        }
+        return true;
+    }
+
     void beginNextRepair() {
         if (repairQueueIndex_ == repairQueue_.size() && repairBestTick_ &&
             repairBestTick_ <= 8192 && repairMultiRound_ < 2 &&
             repairAttempts_ < settings_.maxRepairAttempts) {
             ++repairMultiRound_;
             generateMultiRepairs();
+        }
+        if (repairQueueIndex_ == repairQueue_.size() && repairBestTick_ &&
+            repairBestTick_ <= 8192 && repairAttempts_ < settings_.maxRepairAttempts) {
+            restoreRepairCheckpoint();
         }
         if (repairQueueIndex_ == repairQueue_.size() ||
             repairAttempts_ >= settings_.maxRepairAttempts || repairBestTick_ > 8192) {
@@ -931,12 +970,21 @@ private:
         }
         repairConfirmFullReplay_ = false;
         if (improved) {
+            if (repairTick_ > repairBestTick_ && !repairFrames_.empty()) {
+                if (repairCheckpoints_.size() >= 6) repairCheckpoints_.erase(repairCheckpoints_.begin());
+                repairCheckpoints_.push_back({repairFrames_, repairBestGroundedFrames_, repairBestProgress_});
+            }
             repairSinceImprove_ = 0;
             repairBestProgress_ = score;
             repairBestTick_ = repairTick_;
             repairMultiRound_ = 0;
             stats_.repairBestTick = repairBestTick_;
             repairFrames_ = flatten(history);
+            if (repairFrames_.size() > repairDeepestFrames_.size()) {
+                repairDeepestFrames_ = repairFrames_;
+                repairBacktracks_ = 0;
+                stats_.repairBacktracks = 0;
+            }
             repairBestGroundedFrames_ = repairGroundedFrames_;
             repairBaseHash_ = repairHash(compress(repairFrames_));
             releaseRepairBaseSnapshot();
@@ -1864,6 +1912,9 @@ private:
     std::vector<Route> repairQueue_;
     std::unordered_set<std::uint64_t> repairAttempted_;
     std::vector<std::uint8_t> repairFrames_;
+    std::vector<std::uint8_t> repairDeepestFrames_;
+    std::vector<RepairCheckpoint> repairCheckpoints_;
+    std::size_t repairBacktracks_ = 0;
     std::vector<bool> repairGroundedFrames_;
     std::vector<bool> repairBestGroundedFrames_;
     std::size_t repairReservedBytes_ = 0;

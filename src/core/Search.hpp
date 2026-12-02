@@ -140,6 +140,7 @@ struct SearchStats {
     std::uint32_t repairBestTick = 0;
     std::size_t repairAttempts = 0;
     std::size_t repairQueueSize = 0;
+    std::size_t repairBacktracks = 0; // Checkpoints restored after a local dead end.
     bool repairActive = false;
     // Deepest death seen in this search, for diagnostics only. It is updated
     // when a death is at least as deep as the recorded one.

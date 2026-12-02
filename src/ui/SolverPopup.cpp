@@ -635,6 +635,7 @@ void SolverPopup::dumpFrontier() {
             << ",\"best\":" << m_stats.bestProgress
             << ",\"explored\":" << m_stats.explored
             << ",\"ticks\":" << m_stats.simulatedTicks
+            << ",\"backtracks\":" << m_stats.repairBacktracks
             << ",\"deathTick\":" << m_stats.lastDeathTick
             << ",\"x\":" << m_stats.lastDeathX << ",\"y\":" << m_stats.lastDeathY
             << ",\"killer\":" << m_stats.lastKillerId

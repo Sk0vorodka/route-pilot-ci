@@ -1,3 +1,9 @@
+# v0.10.4
+
+* Repair now restores up to six earlier checkpoints when a locally deeper route becomes a dead end, with at most four rollbacks per frontier.
+* Chunk seeds retain the globally deepest route even while the working repair prefix is rolled back.
+* Added backtrack diagnostics and a regression test for the 250-to-100 rollback case.
+
 # v0.10.3
 
 * Added single-tick ball flips around recent landings and ceiling takeoffs, alongside the existing hold-through-contact repairs.

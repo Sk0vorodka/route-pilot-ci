@@ -789,6 +789,30 @@ void bestRepairPrefixSurvivesRepairExit() {
     search.cancel();
 }
 
+void repairBacktracksPreserveDeepestRoute() {
+    Toy sim{[](World& world, std::uint8_t mask) {
+        world.observation.progress = static_cast<float>(world.tick);
+        world.observation.alive = world.tick < 100 ||
+            (world.tick == 100 && mask == 1) ||
+            (world.tick > 100 && world.tick < 250);
+    }};
+    SearchSettings settings;
+    settings.repairWarmStart = true;
+    settings.hillClimb = false;
+    settings.maxRunTicks = 300;
+    Search search(sim, settings);
+    for (int i = 0; i < 20000 && active(search.status()) &&
+         search.stats().repairBacktracks == 0; ++i) {
+        search.pump(std::size_t{64});
+    }
+    CHECK(search.stats().repairBacktracks == 1);
+    CHECK(search.stats().repairBestTick == 100);
+    std::uint32_t bestTicks = 0;
+    for (auto const& action : search.bestRoute()) bestTicks += action.ticks;
+    CHECK(bestTicks == 250); // The working prefix rolled back, the chunk seed did not.
+    search.cancel();
+}
+
 void ballLandingHoldRepair() {
     Toy sim{[](World& world, std::uint8_t mask) {
         auto& obs = world.observation;
@@ -930,6 +954,7 @@ int main() {
     deathGuidedLookahead();
     repairStagnationAndFanoutBounds();
     bestRepairPrefixSurvivesRepairExit();
+    repairBacktracksPreserveDeepestRoute();
     ballLandingHoldRepair();
     ballLandingTapRepair();
     orbPriorityOrder();
