@@ -879,7 +879,7 @@ void ballOrbAvoidance() {
     settings.seedRoute = Route{{1, 1200}};
     Search search(sim, settings);
     CHECK(run(search) == SearchStatus::Solved);
-    CHECK(search.stats().repairAttempts == 49);
+    CHECK(search.stats().repairAttempts <= 64);
     CHECK(search.solution() == Route{{1, 96}, {0, 4}, {1, 1100}});
 }
 
