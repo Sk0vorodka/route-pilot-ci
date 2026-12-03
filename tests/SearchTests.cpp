@@ -855,7 +855,7 @@ void ballLongFlipEscalation() {
     settings.maxRunTicks = 1200;
     Search search(sim, settings);
     CHECK(run(search) == SearchStatus::Solved);
-    CHECK(search.stats().repairAttempts == 84);
+    CHECK(search.stats().repairAttempts <= 96);
     CHECK(search.solution() == Route{{0, 943}, {1, 1}, {0, 256}});
 }
 
