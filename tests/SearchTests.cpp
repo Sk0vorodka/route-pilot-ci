@@ -889,6 +889,37 @@ void ballOrbAvoidance() {
     CHECK(cursor == 1200 && releasedAtOrb);
 }
 
+void ballOrbEarlyHold() {
+    Toy sim{[](World& world, std::uint8_t mask) {
+        auto& obs = world.observation;
+        obs.mode = 2;
+        obs.ringTouch = world.tick == 100;
+        if (world.tick == 70 && mask == 1) world.decoy = true;
+        if (world.tick == 100 && mask == 1 && world.decoy) obs.stateKey = 1;
+        obs.progress = 100.0f * static_cast<float>(world.tick) / 1200.0f;
+        obs.alive = world.tick < 300 || obs.stateKey != 0;
+        obs.complete = world.tick == 1200 && obs.stateKey != 0;
+    }};
+    sim.initial.mode = 2;
+    sim.initial.nextOrbX = 100.f;
+    SearchSettings settings;
+    settings.repairWarmStart = true;
+    settings.hillClimb = false;
+    settings.maxRepairAttempts = 64;
+    settings.maxRunTicks = 1200;
+    Search search(sim, settings);
+    CHECK(run(search) == SearchStatus::Solved);
+    CHECK(search.stats().repairAttempts <= 64);
+    std::uint32_t cursor = 0;
+    bool early = false, activated = false;
+    for (auto const& action : search.solution()) {
+        if (cursor <= 69 && cursor + action.ticks > 69 && (action.mask & 1)) early = true;
+        if (cursor <= 99 && cursor + action.ticks > 99 && (action.mask & 1)) activated = true;
+        cursor += action.ticks;
+    }
+    CHECK(cursor == 1200 && early && activated);
+}
+
 void ballOrbAvoidancePair() {
     Toy sim{[](World& world, std::uint8_t mask) {
         auto& obs = world.observation;
@@ -1152,6 +1183,7 @@ int main() {
     cubeLongJumpEscalation();
     ballLongFlipEscalation();
     ballOrbAvoidance();
+    ballOrbEarlyHold();
     ballOrbAvoidancePair();
     hillStartsFromRepairPrefix();
     repairBacktracksPreserveDeepestRoute();

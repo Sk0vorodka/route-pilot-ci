@@ -747,6 +747,7 @@ private:
         const auto anchor = repairTouchTick_ ? repairTouchTick_ : repairContactTick_;
         if (includeBallContacts && last_.mode == 2) {
             generateBallContactRepairs();
+            generateOrbEarlyHold(anchor);
             generateOrbAvoidance(anchor);
             generateOrbPairRepairs(anchor);
             generateBallLongFlipRepairs();
@@ -883,6 +884,23 @@ private:
                 const auto start = edge > span ? edge - span : 0;
                 enqueueRelease(start, edge);
             }
+        }
+    }
+
+    void generateOrbEarlyHold(std::uint32_t anchor) {
+        if (anchor <= 1 || (!repairTouchTick_ && last_.nextOrbX <= 0.f)) return;
+        const auto death = repairBestTick_;
+        // Buffered orb activation may require a hold long before the orb is
+        // visible. The classic 1-16 tick lead is too short for these contacts.
+        for (std::uint32_t lead : {24u, 32u, 48u, 64u, 96u, 128u, 192u}) {
+            if (repairQueueFull()) return;
+            const auto start = anchor > lead + 1 ? anchor - lead - 1 : 0;
+            const auto end = std::min(death, anchor + 1);
+            auto frames = repairFrames_;
+            for (auto i = start; i < end; ++i) frames[i] = 1;
+            if (start > 0) frames[start - 1] = 0;
+            if (end < frames.size()) frames[end] = 0;
+            enqueueRepair(compress(frames));
         }
     }
 
