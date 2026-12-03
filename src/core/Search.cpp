@@ -263,6 +263,8 @@ private:
         std::vector<bool> grounded;
         float progress = -1.f;
         std::uint64_t outcome = 0;
+        std::uint32_t contactTick = 0;
+        std::uint32_t touchTick = 0;
     };
 
     enum class Phase { RepairReset, RepairObserve, RepairStep,
@@ -285,6 +287,8 @@ private:
                 if (sim_.restore(repairBaseSnapshot_)) {
                     repairUsedSnapshot_ = true;
                     repairTick_ = repairBaseTick_;
+                    repairContactTick_ = repairBestContactTick_;
+                    repairTouchTick_ = repairBestTouchTick_;
                     const auto groundedPrefix = std::min<std::size_t>(
                         repairBaseTick_, repairBestGroundedFrames_.size());
                     repairGroundedFrames_.assign(repairBestGroundedFrames_.begin(),
@@ -610,6 +614,8 @@ private:
         repairBestGroundedFrames_ = std::move(checkpoint.grounded);
         repairBestProgress_ = checkpoint.progress;
         repairBestOutcomeKey_ = checkpoint.outcome;
+        repairBestContactTick_ = checkpoint.contactTick;
+        repairBestTouchTick_ = checkpoint.touchTick;
         repairBestTick_ = static_cast<std::uint32_t>(repairFrames_.size());
         repairBaseHash_ = repairHash(compress(repairFrames_));
         repairMultiRound_ = 0;
@@ -1076,10 +1082,13 @@ private:
         if (improved) {
             if (repairTick_ > repairBestTick_ && !repairFrames_.empty()) {
                 if (repairCheckpoints_.size() >= 6) repairCheckpoints_.erase(repairCheckpoints_.begin());
-                repairCheckpoints_.push_back({repairFrames_, repairBestGroundedFrames_, repairBestProgress_, repairBestOutcomeKey_});
+                repairCheckpoints_.push_back({repairFrames_, repairBestGroundedFrames_, repairBestProgress_, repairBestOutcomeKey_,
+                    repairBestContactTick_, repairBestTouchTick_});
             }
             repairSinceImprove_ = 0;
             repairBestProgress_ = score;
+            repairBestContactTick_ = repairContactTick_;
+            repairBestTouchTick_ = repairTouchTick_;
             repairBestOutcomeKey_ = outcome;
             repairBestTick_ = repairTick_;
             repairMultiRound_ = 0;
@@ -2059,6 +2068,8 @@ private:
     std::uint32_t repairMultiRound_ = 0;
     std::uint32_t repairContactTick_ = 0;
     std::uint32_t repairTouchTick_ = 0;
+    std::uint32_t repairBestContactTick_ = 0;
+    std::uint32_t repairBestTouchTick_ = 0;
     std::uint32_t repairPrevTick_ = 0;
     std::shared_ptr<Snapshot> repairBaseSnapshot_;
     std::size_t repairBaseSnapshotBytes_ = 0;

@@ -1,6 +1,7 @@
 # v0.10.11
 
 * Added deterministic two-part repairs that release an orb and independently flip gravity before a later wall, covering routes that need both edits rather than random multi-span search.
+* Preserved orb/pad contact anchors across snapshots and checkpoints instead of losing them whenever the contact preceded the snapshot tick.
 * Added a regression test where neither orb avoidance nor the wall flip works alone.
 
 # v0.10.10
