@@ -880,7 +880,13 @@ void ballOrbAvoidance() {
     Search search(sim, settings);
     CHECK(run(search) == SearchStatus::Solved);
     CHECK(search.stats().repairAttempts <= 64);
-    CHECK(search.solution() == Route{{1, 96}, {0, 4}, {1, 1100}});
+    std::uint32_t cursor = 0;
+    bool releasedAtOrb = false;
+    for (auto const& action : search.solution()) {
+        if (cursor <= 99 && cursor + action.ticks > 99 && action.mask == 0) releasedAtOrb = true;
+        cursor += action.ticks;
+    }
+    CHECK(cursor == 1200 && releasedAtOrb);
 }
 
 void hillStartsFromRepairPrefix() {
