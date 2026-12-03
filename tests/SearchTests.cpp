@@ -909,7 +909,14 @@ void ballOrbAvoidancePair() {
     settings.maxRunTicks = 1200;
     settings.seedRoute = Route{{1, 1200}};
     Search search(sim, settings);
-    CHECK(run(search) == SearchStatus::Solved);
+    const auto status = run(search);
+    std::cout << "Orb pair status " << static_cast<int>(status)
+              << ", attempts " << search.stats().repairAttempts << ", route:";
+    for (auto const& action : search.solution()) {
+        std::cout << ' ' << static_cast<int>(action.mask) << '/' << action.ticks;
+    }
+    std::cout << '\n';
+    CHECK(status == SearchStatus::Solved);
     CHECK(search.stats().repairAttempts <= 128);
     std::uint32_t cursor = 0;
     bool releasedAtOrb = false;
