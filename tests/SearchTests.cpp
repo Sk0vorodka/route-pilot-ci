@@ -908,6 +908,14 @@ void ballOrbAvoidancePair() {
     settings.maxRepairAttempts = 128;
     settings.maxRunTicks = 1200;
     settings.seedRoute = Route{{1, 1200}};
+    settings.onRepairProbe = [](RepairProbe const& probe) {
+        if (probe.attempt >= 45 && probe.attempt <= 85) {
+            std::cout << "pairProbe " << probe.attempt << " edit " << probe.editTick
+                      << '/' << probe.editRun << '/' << static_cast<int>(probe.editMask)
+                      << " survived " << probe.survivedTick << " best " << probe.bestTick
+                      << " complete " << probe.complete << '\n';
+        }
+    };
     Search search(sim, settings);
     const auto status = run(search);
     std::cout << "Orb pair status " << static_cast<int>(status)
