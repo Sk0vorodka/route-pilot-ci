@@ -741,6 +741,7 @@ private:
         const auto anchor = repairTouchTick_ ? repairTouchTick_ : repairContactTick_;
         if (includeBallContacts && last_.mode == 2) {
             generateBallContactRepairs();
+            generateOrbAvoidance(anchor);
             generateBallLongFlipRepairs();
         }
         if (tapDriven(last_.mode)) {
@@ -875,6 +876,18 @@ private:
                 const auto start = edge > span ? edge - span : 0;
                 enqueueRelease(start, edge);
             }
+        }
+    }
+
+    void generateOrbAvoidance(std::uint32_t anchor) {
+        if (anchor <= 1 || (!repairTouchTick_ && last_.nextOrbX <= 0.f)) return;
+        const auto death = repairBestTick_;
+        // Interaction-first is not enough when the orb launches the ball into
+        // a wall. Try the same contact with the button explicitly released.
+        for (std::uint32_t span : {4u, 8u, 16u, 32u, 64u}) {
+            if (repairQueueFull()) return;
+            const auto start = anchor > span ? anchor - span : 0;
+            enqueueRelease(start, std::min(death, anchor + span));
         }
     }
 

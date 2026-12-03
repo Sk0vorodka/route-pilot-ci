@@ -1,3 +1,8 @@
+# v0.10.10
+
+* Added explicit release windows around orb contacts, so the ball can skip an orb that launches it into a wall instead of always activating it.
+* Added an orb-avoidance regression test alongside the existing interaction-first cases.
+
 # v0.10.9
 
 * Added long gravity-flip windows for the ball from 64 to 512 ticks, tried after contact-anchored repairs during a local stall.
