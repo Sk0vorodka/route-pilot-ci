@@ -1,3 +1,8 @@
+# v0.10.9
+
+* Added long gravity-flip windows for the ball from 64 to 512 ticks, tried after contact-anchored repairs during a local stall.
+* Added a regression test for a required flip 256 ticks before the fatal solid-wall contact.
+
 # v0.10.8
 
 * The main Route Pilot solver now supports repair prefixes up to 32768 ticks, while legacy search scenarios retain the 8192-tick ceiling.

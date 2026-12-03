@@ -739,7 +739,10 @@ private:
 
     void generateRepairs(bool includeBallContacts) {
         const auto anchor = repairTouchTick_ ? repairTouchTick_ : repairContactTick_;
-        if (includeBallContacts && last_.mode == 2) generateBallContactRepairs();
+        if (includeBallContacts && last_.mode == 2) {
+            generateBallContactRepairs();
+            generateBallLongFlipRepairs();
+        }
         if (tapDriven(last_.mode)) {
             generateEdgeSweep();
             generateContactAndPulses(anchor);
@@ -871,6 +874,19 @@ private:
                 if (repairQueueFull()) return;
                 const auto start = edge > span ? edge - span : 0;
                 enqueueRelease(start, edge);
+            }
+        }
+    }
+
+    void generateBallLongFlipRepairs() {
+        const auto death = repairBestTick_;
+        // Solid-wall approaches can be determined long before the fatal tick.
+        // Contact-anchored candidates stay first; these cover the wider window.
+        for (std::uint32_t offset : {160u, 128u, 192u, 96u, 224u, 256u, 64u, 320u, 384u, 512u}) {
+            if (offset >= death) continue;
+            for (std::uint32_t duration : {1u, 2u, 3u, 4u, 8u, 16u, 32u}) {
+                if (repairQueueFull()) return;
+                enqueueEdge(death - offset - 1, duration);
             }
         }
     }
