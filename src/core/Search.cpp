@@ -742,6 +742,7 @@ private:
         if (includeBallContacts && last_.mode == 2) {
             generateBallContactRepairs();
             generateOrbAvoidance(anchor);
+            generateOrbPairRepairs(anchor);
             generateBallLongFlipRepairs();
         }
         if (tapDriven(last_.mode)) {
@@ -888,6 +889,34 @@ private:
             if (repairQueueFull()) return;
             const auto start = anchor > span ? anchor - span : 0;
             enqueueRelease(start, std::min(death, anchor + span));
+        }
+    }
+
+    void generateOrbPairRepairs(std::uint32_t anchor) {
+        if (anchor <= 1 || (!repairTouchTick_ && last_.nextOrbX <= 0.f)) return;
+        const auto death = repairBestTick_;
+        const auto applyEdge = [&death](std::vector<std::uint8_t>& frames,
+                                       std::uint32_t press, std::uint32_t length) {
+            if (press >= death) return;
+            if (press > 0) frames[press - 1] = 0;
+            for (auto i = press; i < press + length && i < frames.size(); ++i) frames[i] = 1;
+            if (press + length < frames.size()) frames[press + length] = 0;
+        };
+        // Avoiding the orb and approaching the wall are two independent edits.
+        // Try them together instead of waiting for random multi-span repair.
+        for (std::uint32_t span : {4u, 8u, 16u, 32u}) {
+            const auto start = anchor > span ? anchor - span : 0;
+            const auto end = std::min(death, anchor + span);
+            for (std::uint32_t offset : {32u, 64u, 96u, 128u, 192u, 256u}) {
+                if (offset >= death) continue;
+                for (std::uint32_t duration : {1u, 2u, 4u, 8u, 16u, 32u}) {
+                    if (repairQueueFull()) return;
+                    auto frames = repairFrames_;
+                    std::fill(frames.begin() + start, frames.begin() + end, 0);
+                    applyEdge(frames, death - offset - 1, duration);
+                    enqueueRepair(compress(frames));
+                }
+            }
         }
     }
 

@@ -1,3 +1,8 @@
+# v0.10.11
+
+* Added deterministic two-part repairs that release an orb and independently flip gravity before a later wall, covering routes that need both edits rather than random multi-span search.
+* Added a regression test where neither orb avoidance nor the wall flip works alone.
+
 # v0.10.10
 
 * Added explicit release windows around orb contacts, so the ball can skip an orb that launches it into a wall instead of always activating it.
