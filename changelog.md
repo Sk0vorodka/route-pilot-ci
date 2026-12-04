@@ -1,3 +1,7 @@
+# v0.10.13
+
+* Keep the displayed explored-best percentage monotonic across chunk restarts instead of resetting it to the fresh chunk's early progress.
+
 # v0.10.12
 
 * Added buffered orb activation with early holds from 24 to 192 ticks before contact, for orbs that cannot be activated reliably at the last moment.

@@ -396,6 +396,9 @@ void SolverPopup::pumpSearch() {
     if (!m_search) return; // cancelled from inside the burst (Cancel button)
     auto status = m_search->status();
     m_stats = m_search->stats();
+    // A chunk restart creates a fresh Search with zeroed statistics. Keep the
+    // displayed best monotonic even while the new chunk is still catching up.
+    m_stats.bestProgress = std::max(m_stats.bestProgress, m_chunkBest);
     // One line per 0.1% of progress: what the deepest attempt died on. This is
     // the evidence for fixing a stuck spot without guessing from percentages.
     if (m_stats.lastDeathTick != 0 && m_stats.lastDeathTick != m_loggedDeathTick &&
