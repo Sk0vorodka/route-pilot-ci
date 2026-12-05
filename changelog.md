@@ -1,3 +1,7 @@
+# v0.10.16
+
+* Added a native Nightmare 43% ball fixture with the real solid ID 5 wall, ceiling approach, orb and gravity portal; Self Test now covers 30 cases.
+
 # v0.10.15
 
 * Restore menu audio after the deferred hidden PlayLayer teardown, including global pause flags that a fade-in alone does not clear.
