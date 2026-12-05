@@ -141,6 +141,6 @@ bool isSessionHost(cocos2d::CCNode* host);
 cocos2d::CCNode* sessionHost();
 // Undoes audio side effects the hidden layer's enter/teardown can leave on
 // the global engine (for example a paused menu music channel).
-void restoreMenuAudio();
+void restoreMenuAudio(PlayLayer* closedLayer = nullptr);
 
 } // namespace pilot

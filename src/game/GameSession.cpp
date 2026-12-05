@@ -71,6 +71,16 @@ namespace {
     void cocosShowCursor(bool) {}
 #endif
 
+    bool foregroundGameplayActive(PlayLayer* closedLayer) {
+        if (gameplayActiveFlag()) return true;
+        auto manager = GameManager::get();
+        auto layer = manager ? manager->m_playLayer : nullptr;
+        // After a hidden close GameManager can still contain the closed raw
+        // pointer. Compare its identity without dereferencing it; a different
+        // non-hidden layer means native gameplay owns the audio now.
+        return layer && layer != closedLayer && !GameSession::owner(layer);
+    }
+
     class LocalPool {
     public:
         LocalPool() { CCPoolManager::sharedPoolManager()->push(); }
@@ -869,10 +879,11 @@ namespace {
         // callbacks queued by other mods. Keep the session alive through this
         // frame and tear it down after the queue has drained.
         Loader::get()->queueInMainThread([session = std::move(old)] {
+            auto closedLayer = session->layer();
             session->close();
             // Native PlayLayer teardown can pause the shared engine. Restore
             // audio only after that teardown, not before the queued close.
-            restoreMenuAudio();
+            restoreMenuAudio(closedLayer);
         });
     }
 }
@@ -952,13 +963,13 @@ void pilot::resetShutdown() {
     shuttingDown = false;
 }
 
-void pilot::restoreMenuAudio() {
+void pilot::restoreMenuAudio(PlayLayer* closedLayer) {
     if (shuttingDown) return;
     // When a real level is taking over (its PlayLayer::init flipped
     // gameplayActive back on before this cached session was released), the
     // level owns audio and the view: starting menu music here would play it
     // over gameplay, and forcing the cursor visible would fight the level.
-    if (gameplayActiveFlag()) return;
+    if (foregroundGameplayActive(closedLayer)) return;
     cocosShowCursor(true);
     if (auto engine = FMODAudioEngine::get()) {
         bool wasPaused = engine->m_allAudioPaused || engine->m_globalChannelPaused;

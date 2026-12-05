@@ -2,6 +2,7 @@
 
 * Restore menu audio after the deferred hidden PlayLayer teardown, including global pause flags that a fade-in alone does not clear.
 * Separate global deferred release from popup-owned session release, so a repeated empty onExit cannot close a newer session.
+* Keep deferred audio restoration out of foreground gameplay on both Windows and Android.
 
 # v0.10.14
 
