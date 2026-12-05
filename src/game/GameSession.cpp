@@ -924,7 +924,10 @@ void pilot::releaseSessionDeferred(std::shared_ptr<GameSession>&& session) {
 void pilot::shutdownSessions() {
     if (shuttingDown) return;
     shuttingDown = true;
-    releaseSession();
+    // The director can end while other mods still have callbacks queued for
+    // this PlayLayer. Defer destruction instead of leaving a native UAF that
+    // makes Steam think the crashed game is still running.
+    releaseSessionDeferred();
     s_pageHost = nullptr;
 }
 

@@ -66,7 +66,7 @@ class $modify(RoutePilotLevelInfo, LevelInfoLayer) {
     void onExit() override {
         this->unschedule(schedule_selector(RoutePilotLevelInfo::precreateSession));
         if (pilot::isSessionHost(this)) {
-            pilot::releaseSession();
+            pilot::releaseSessionDeferred();
             pilot::clearSessionHost(this);
             pilot::restoreMenuAudio();
         }

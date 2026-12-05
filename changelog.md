@@ -1,3 +1,7 @@
+# v0.10.14
+
+* Defer hidden PlayLayer teardown during director shutdown and level-page exit, preventing a native use-after-free crash that left Steam showing Geometry Dash as running after a crash.
+
 # v0.10.13
 
 * Keep the displayed explored-best percentage monotonic across chunk restarts instead of resetting it to the fresh chunk's early progress.
