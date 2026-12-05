@@ -1,3 +1,8 @@
+# v0.10.15
+
+* Restore menu audio after the deferred hidden PlayLayer teardown, including global pause flags that a fade-in alone does not clear.
+* Separate global deferred release from popup-owned session release, so a repeated empty onExit cannot close a newer session.
+
 # v0.10.14
 
 * Defer hidden PlayLayer teardown during director shutdown and level-page exit, preventing a native use-after-free crash that left Steam showing Geometry Dash as running after a crash.

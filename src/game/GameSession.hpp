@@ -131,7 +131,8 @@ private:
 // Page identity controls lifetime, but the simulation has its own host.
 std::shared_ptr<GameSession> acquireSession(GJGameLevel* level);
 void releaseSession();
-void releaseSessionDeferred(std::shared_ptr<GameSession>&& session = nullptr);
+void releaseSessionDeferred();
+void releaseSessionDeferred(std::shared_ptr<GameSession>&& session);
 void shutdownSessions();
 void resetShutdown();
 void setSessionHost(cocos2d::CCNode* host);

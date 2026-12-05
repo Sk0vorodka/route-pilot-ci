@@ -857,11 +857,24 @@ void GameSession::setPresentation(bool visible) {
 // hidden PlayLayer inside a button click is what causes the freeze, so the
 // LevelInfoLayer hooks own the whole lifecycle instead.
 namespace {
-    // Native resources are explicitly released before director purge.
+    // Keep native resources alive until a safe main-thread teardown.
     // Do not invoke engine code from the DLL's process-detach destructors.
     auto& s_session = *new std::shared_ptr<GameSession>;
     auto& s_sessionFingerprint = *new std::string;
     auto& s_pageHost = *new Ref<CCNode>;
+
+    void queueSessionClose(std::shared_ptr<GameSession> old) {
+        if (!old) return;
+        // Destroying thousands of level nodes can race with main-thread UI
+        // callbacks queued by other mods. Keep the session alive through this
+        // frame and tear it down after the queue has drained.
+        Loader::get()->queueInMainThread([session = std::move(old)] {
+            session->close();
+            // Native PlayLayer teardown can pause the shared engine. Restore
+            // audio only after that teardown, not before the queued close.
+            restoreMenuAudio();
+        });
+    }
 }
 
 void pilot::setSessionHost(CCNode* host) {
@@ -908,17 +921,21 @@ void pilot::releaseSession() {
     if (old) old->close();
 }
 
-void pilot::releaseSessionDeferred(std::shared_ptr<GameSession>&& session) {
-    auto old = session ? std::move(session) : std::move(s_session);
-    if (s_session && old && s_session.get() == old.get()) s_session.reset();
+void pilot::releaseSessionDeferred() {
+    auto old = std::move(s_session);
     s_sessionFingerprint.clear();
-    if (!old) return;
-    // Destroying thousands of level nodes can race with main-thread UI
-    // callbacks queued by other mods. Keep the session alive through this
-    // frame and tear it down after the queue has drained.
-    Loader::get()->queueInMainThread([session = std::move(old)] {
-        session->close();
-    });
+    queueSessionClose(std::move(old));
+}
+
+void pilot::releaseSessionDeferred(std::shared_ptr<GameSession>&& session) {
+    // An empty popup handle means that onClose already released it. It must
+    // not turn into a second, global release during the later onExit call.
+    if (!session) return;
+    if (s_session && s_session.get() == session.get()) {
+        s_session.reset();
+        s_sessionFingerprint.clear();
+    }
+    queueSessionClose(std::move(session));
 }
 
 void pilot::shutdownSessions() {
@@ -943,6 +960,21 @@ void pilot::restoreMenuAudio() {
     // over gameplay, and forcing the cursor visible would fight the level.
     if (gameplayActiveFlag()) return;
     cocosShowCursor(true);
+    if (auto engine = FMODAudioEngine::get()) {
+        bool wasPaused = engine->m_allAudioPaused || engine->m_globalChannelPaused;
+        if (engine->m_globalChannel) {
+            bool channelPaused = false;
+            if (engine->m_globalChannel->getPaused(&channelPaused) == FMOD_OK && channelPaused) {
+                wasPaused = true;
+            }
+        }
+        // Hidden native resets can set these inline, bypassing the audio
+        // hooks. fadeInMenuMusic alone does not clear a paused global group.
+        engine->m_allAudioPaused = false;
+        engine->m_globalChannelPaused = false;
+        if (engine->m_globalChannel) engine->m_globalChannel->setPaused(false);
+        if (wasPaused) log::info("Route Pilot restored audio paused by the hidden simulation.");
+    }
     if (auto manager = GameManager::get()) {
         manager->fadeInMenuMusic();
     }
