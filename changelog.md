@@ -1,3 +1,7 @@
+# v0.10.17
+
+* Completed the Nightmare native wall fixture with the missing solid ID 5 at native Y=345, preserving the full-height obstacle instead of creating a false gap.
+
 # v0.10.16
 
 * Added a native Nightmare 43% ball fixture with the real solid ID 5 wall, ceiling approach, orb and gravity portal; Self Test now covers 30 cases.

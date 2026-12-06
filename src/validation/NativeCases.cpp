@@ -80,7 +80,7 @@ std::vector<NativeCase> const& nativeCases() {
             object(1, 270, 315) + object(35, 240, 298) + object(35, 270, 298) +
             object(39, 300, 324) + object(39, 330, 324) + object(39, 360, 324)), 2),
         // Nightmare 43.45% pattern: an upside-down ball leaves the ceiling,
-        // meets the orb and must enter the gap in a native solid-ID-5 wall.
+        // meets the orb and must clear a native solid-ID-5 wall.
         // Coordinates are native GD coordinates (the downloaded raw level is
         // shifted by +90 Y here); gd-sim does not model object ID 5.
         make("nightmare-43-solid-wall", settings(2, true) + course(
@@ -89,7 +89,7 @@ std::vector<NativeCase> const& nativeCases() {
             object(36, 240, 405) + object(154, 240, 405) +
             object(1, 360, 225) + object(5, 360, 255) +
             object(7, 360, 285, -90) + object(5, 360, 315) +
-            object(16, 360, 314) + object(5, 360, 375) +
+            object(16, 360, 314) + object(5, 360, 345) + object(5, 360, 375) +
             object(5, 360, 405) + object(5, 360, 435) +
             object(39, 360, 444, -180) + object(1, 360, 465) +
             object(1, 360, 495) + object(10, 390, 405, -90)), 2),
