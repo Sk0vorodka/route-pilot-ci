@@ -339,6 +339,8 @@ void SolverPopup::startBeamSearch(char const* detail, Route seed) {
     log::info("Route Pilot starts death-repair search \"{}\" (id {}, seed {}, {}, frontier {}).",
         m_level->m_levelName, m_level->m_levelID, m_seed,
         layer->m_isPlatformer ? "platformer" : "classic", m_frontierSize);
+    m_lastImprovement = m_lastStallLog = Clock::now();
+    m_heartbeatBest = m_chunkBest;
     m_search = std::make_unique<Search>(*m_session, std::move(settings));
     setPhase(Phase::Searching, "Searching", detail);
 }
@@ -399,6 +401,20 @@ void SolverPopup::pumpSearch() {
     // A chunk restart creates a fresh Search with zeroed statistics. Keep the
     // displayed best monotonic even while the new chunk is still catching up.
     m_stats.bestProgress = std::max(m_stats.bestProgress, m_chunkBest);
+    const auto now = Clock::now();
+    if (m_stats.bestProgress > m_heartbeatBest + .05f) {
+        m_heartbeatBest = m_stats.bestProgress;
+        m_lastImprovement = now;
+    }
+    if (now - m_lastImprovement >= 60s && now - m_lastStallLog >= 60s) {
+        m_lastStallLog = now;
+        log::warn("Route Pilot stall: chunk {}, {}s without improvement; status {}, best {:.2f}%, last death tick {} at ({:.1f}, {:.1f}) mode {}, killer {}; repair active {}, queue {}/192, attempts {}, repair best {}, backtracks {}, explored {}, memory {} KiB.",
+            m_chunkRestarts, std::chrono::duration_cast<std::chrono::seconds>(now - m_lastImprovement).count(),
+            static_cast<int>(status), m_stats.bestProgress, m_stats.lastDeathTick,
+            m_stats.lastDeathX, m_stats.lastDeathY, static_cast<int>(m_stats.lastDeathMode), m_stats.lastKillerId,
+            m_stats.repairActive, m_stats.repairQueueSize, m_stats.repairAttempts, m_stats.repairBestTick,
+            m_stats.repairBacktracks, m_stats.explored, m_stats.memoryBytes / 1024);
+    }
     // One line per 0.1% of progress: what the deepest attempt died on. This is
     // the evidence for fixing a stuck spot without guessing from percentages.
     if (m_stats.lastDeathTick != 0 && m_stats.lastDeathTick != m_loggedDeathTick &&

@@ -77,6 +77,9 @@ private:
     int m_chunkRestarts = 0;
     std::uint32_t m_loggedDeathTick = 0; // Throttles the frontier death log.
     float m_loggedFrontier = -1.f;
+    Clock::time_point m_lastImprovement{};
+    Clock::time_point m_lastStallLog{};
+    float m_heartbeatBest = 0.f;
     std::ofstream m_probeLog;
     std::size_t m_probeLines = 0;
     std::uint32_t m_warmupFrames = 0;

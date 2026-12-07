@@ -1,3 +1,7 @@
+# v0.10.19
+
+* Added a 60-second no-improvement heartbeat after searches and chunk restarts, reporting phase, repair queue usage, backtracks, deepest death and memory instead of leaving long stalls opaque.
+
 # v0.10.18
 
 * Try long ball gravity flips before the larger orb-pair family, preventing the 192-candidate escalation queue from discarding every long solid-wall repair.
