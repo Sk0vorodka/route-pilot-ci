@@ -749,8 +749,10 @@ private:
             generateBallContactRepairs();
             generateOrbEarlyHold(anchor);
             generateOrbAvoidance(anchor);
-            generateOrbPairRepairs(anchor);
+            // Keep solid-wall repairs ahead of the much larger orb-pair
+            // family, which can otherwise consume all 192 queue slots.
             generateBallLongFlipRepairs();
+            generateOrbPairRepairs(anchor);
         }
         if (tapDriven(last_.mode)) {
             generateEdgeSweep();

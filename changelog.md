@@ -1,3 +1,8 @@
+# v0.10.18
+
+* Try long ball gravity flips before the larger orb-pair family, preventing the 192-candidate escalation queue from discarding every long solid-wall repair.
+* Added a two-stage regression requiring an early orb activation and a preserved long flip 512 ticks before the later wall.
+
 # v0.10.17
 
 * Completed the Nightmare native wall fixture with the missing solid ID 5 at native Y=345, preserving the full-height obstacle instead of creating a false gap.
