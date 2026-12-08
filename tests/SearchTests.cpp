@@ -1025,11 +1025,18 @@ void hillStartsFromRepairPrefix() {
 
 void repairBacktracksPreserveDeepestRoute() {
     Toy sim{[](World& world, std::uint8_t mask) {
+        world.observation.mode = 2;
+        // The later failed attempt leaves an orb contact beyond the restored
+        // 100-tick prefix. Rollback must restore/clamp that anchor, not read
+        // past repairFrames_ while generating the next repairs.
+        world.observation.ringTouch = world.tick == 250;
         world.observation.progress = static_cast<float>(world.tick);
         world.observation.alive = world.tick < 100 ||
             (world.tick == 100 && mask == 1) ||
             (world.tick > 100 && world.tick < 250);
     }};
+    sim.initial.mode = 2;
+    sim.initial.nextOrbX = 250.f;
     SearchSettings settings;
     settings.repairWarmStart = true;
     settings.hillClimb = false;

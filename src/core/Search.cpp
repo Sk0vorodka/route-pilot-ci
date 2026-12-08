@@ -616,6 +616,8 @@ private:
         repairBestOutcomeKey_ = checkpoint.outcome;
         repairBestContactTick_ = checkpoint.contactTick;
         repairBestTouchTick_ = checkpoint.touchTick;
+        repairContactTick_ = repairBestContactTick_;
+        repairTouchTick_ = repairBestTouchTick_;
         repairBestTick_ = static_cast<std::uint32_t>(repairFrames_.size());
         repairBaseHash_ = repairHash(compress(repairFrames_));
         repairMultiRound_ = 0;
@@ -744,7 +746,10 @@ private:
     }
 
     void generateRepairs(bool includeBallContacts) {
-        const auto anchor = repairTouchTick_ ? repairTouchTick_ : repairContactTick_;
+        // A rollback can restore a shorter prefix than the failed attempt that
+        // supplied the contact. Never let that stale anchor index past frames.
+        const auto anchor = std::min<std::uint32_t>(
+            repairTouchTick_ ? repairTouchTick_ : repairContactTick_, repairBestTick_);
         if (includeBallContacts && last_.mode == 2) {
             generateBallContactRepairs();
             generateOrbEarlyHold(anchor);
@@ -967,9 +972,10 @@ private:
             // button edge before that contact instead of trying it too late.
             for (std::uint32_t lead : {1u, 2u, 4u, 8u, 16u}) {
                 const auto start = anchor > lead + 1 ? anchor - lead - 1 : 0;
-                const auto end = std::min(death, anchor + 1);
                 if (repairQueueFull()) return;
                 auto frames = repairFrames_;
+                const auto end = std::min<std::size_t>({death, anchor + 1, frames.size()});
+                if (start >= end) continue;
                 for (auto i = start; i < end; ++i) frames[i] = 1;
                 if (start > 0 && frames[start - 1] == 1) frames[start - 1] = 0;
                 enqueueRepair(compress(frames));

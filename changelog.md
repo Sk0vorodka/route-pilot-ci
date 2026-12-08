@@ -1,3 +1,8 @@
+# v0.10.21
+
+* Fixed an out-of-bounds crash after checkpoint rollback: contact and touch anchors are restored with the checkpoint and clamped to the surviving prefix before repair generation.
+* Contact pulse spans are also bounded by the actual route-frame vector, and the rollback regression now includes a later orb contact.
+
 # v0.10.20
 
 * Raised the per-search simulation budget from 5M to 50M ticks, so a productive repair queue is not discarded into the non-resumable fresh-chunk path at the old budget boundary.
