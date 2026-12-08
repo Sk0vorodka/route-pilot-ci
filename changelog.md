@@ -1,3 +1,7 @@
+# v0.10.20
+
+* Raised the per-search simulation budget from 5M to 50M ticks, so a productive repair queue is not discarded into the non-resumable fresh-chunk path at the old budget boundary.
+
 # v0.10.19
 
 * Added a 60-second no-improvement heartbeat after searches and chunk restarts, reporting phase, repair queue usage, backtracks, deepest death and memory instead of leaving long stalls opaque.

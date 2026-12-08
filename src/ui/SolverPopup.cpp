@@ -334,7 +334,9 @@ void SolverPopup::startBeamSearch(char const* detail, Route seed) {
     settings.beamWidth = std::clamp<std::size_t>(
         m_frontierSize / settings.progressBuckets, std::size_t{2}, std::size_t{48});
     settings.maxWallTime = std::chrono::duration_cast<std::chrono::milliseconds>(m_timeLimit);
-    settings.maxSimTicks = 5'000'000;
+    // Do not discard a productive repair queue into the non-resumable chunk
+    // path at 5M ticks. Wall time, per-route and memory limits still apply.
+    settings.maxSimTicks = 50'000'000;
     settings.maxRunTicks = 432'000;
     log::info("Route Pilot starts death-repair search \"{}\" (id {}, seed {}, {}, frontier {}).",
         m_level->m_levelName, m_level->m_levelID, m_seed,
