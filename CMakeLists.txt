@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(RoutePilot VERSION 0.10.0 LANGUAGES CXX)
+project(RoutePilot VERSION 0.10.22 LANGUAGES CXX)
 
 option(PILOT_TESTS_ONLY "Build the standalone search tests without the Geode SDK" OFF)
 
@@ -18,6 +18,9 @@ if(BUILD_TESTING OR PILOT_TESTS_ONLY)
     add_executable(pilot-route-cursor-tests tests/RouteCursorTests.cpp)
     target_link_libraries(pilot-route-cursor-tests PRIVATE pilot-search)
     add_test(NAME pilot-route-cursor COMMAND pilot-route-cursor-tests)
+    add_executable(pilot-automation-policy-tests tests/AutomationPolicyTests.cpp)
+    target_link_libraries(pilot-automation-policy-tests PRIVATE pilot-search)
+    add_test(NAME pilot-automation-policy COMMAND pilot-automation-policy-tests)
 
     file(GLOB PILOT_GD_SIM_SOURCES CONFIGURE_DEPENDS
         sim/gd-sim/src/*.cpp sim/gd-sim/src/Objects/*.cpp)

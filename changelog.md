@@ -1,3 +1,11 @@
+# v0.10.22
+
+* Removed automatic hidden PlayLayer prewarming on level-page entry. Simulation starts only after an explicit Route Pilot action; an ordinary page exit no longer restores audio without a simulation.
+* Blocked search, Self Test and autoplay while Globed is loaded, using Geode's public loaded-mod check. For offline use, disable Globed in Geode and restart the game; disconnecting from a server is not enough. Ordinary manual play remains available with both mods.
+* The level page's ordinary Play button no longer arms a prepared route and cancels pending autoplay requests. An explicit Route Pilot request follows native deferred loading, with claim access scoped to the actual PlayLayer creation step; failed or cancelled requests cannot arm a later manual Play.
+* Explicitly reset hidden simulation copies to level ID 0.
+* Added standalone compatibility and native launch authorization regressions. The private scheduler and other mods' hooks are unchanged.
+
 # v0.10.21
 
 * Fixed an out-of-bounds crash after checkpoint rollback: contact and touch anchors are restored with the checkpoint and clamped to the surviving prefix before repair generation.

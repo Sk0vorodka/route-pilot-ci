@@ -3,6 +3,7 @@
 
 #include "game/GameSession.hpp"
 #include "game/Autopilot.hpp"
+#include "game/Compatibility.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
@@ -113,6 +114,7 @@ bool simulationMutedAudio(bool& seenChannel) {
 } // namespace
 
 SolverPopup* SolverPopup::create(GJGameLevel* level) {
+    if (!automationAvailable()) return nullptr;
     auto popup = new SolverPopup;
     if (popup->init(level)) {
         popup->autorelease();
@@ -171,11 +173,10 @@ bool SolverPopup::init(GJGameLevel* level) {
 }
 
 void SolverPopup::beginAttempt(bool tryCache) {
-    // A new attempt supersedes the route that was previously armed for the
-    // level page's ordinary Play button.
+    // A new attempt supersedes the route prepared for explicit autoplay.
     pilot::disarmAutopilot("a new route attempt superseded the prepared route");
     // Keep the shared simulation alive across retries; only the search state
-    // resets. The hidden PlayLayer load is far too expensive for a click.
+    // resets. Loading starts from update() after the popup has painted.
     if (m_search) {
         m_search->cancel();
         m_search.reset();
@@ -571,7 +572,7 @@ void SolverPopup::finishRoute(SavedRoute route, bool fromCache) {
     }
     m_stats.bestProgress = 100.f;
     m_verified.emplace(std::move(route));
-    char const* detail = "Normal route verified. Use the level's Play button.";
+    char const* detail = "Normal route verified. Use Play in this popup.";
     if (!fromCache && m_cacheRoutes && !saveRoute(m_level, *m_verified)) {
         detail = "Route verified. The cache could not be saved.";
     }

@@ -1,6 +1,7 @@
 #include "GameSession.hpp"
 #include "replay/RouteStore.hpp"
 #include "game/Autopilot.hpp"
+#include "game/Compatibility.hpp"
 
 #include <Geode/binding/CheckpointObject.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
@@ -115,6 +116,7 @@ namespace {
         auto copy = GJGameLevel::create();
         if (!copy) return nullptr;
         copy->copyLevelInfo(source);
+        copy->m_levelID = 0;
         copy->m_levelString = source->m_levelString;
         copy->m_levelName = source->m_levelName;
         copy->m_audioTrack = source->m_audioTrack;
@@ -322,6 +324,12 @@ void GameSession::close() {
     if (m_closed) return;
     m_closed = true;
     m_ready = false;
+    if (!m_layer && !m_host) {
+        m_scheduler = nullptr;
+        m_actions = nullptr;
+        m_level = nullptr;
+        return;
+    }
     auto manager = GameManager::get();
     const bool savedViewActive = gameplayActiveFlag();
     const bool foregroundPlaying = manager && manager->m_playLayer &&
@@ -382,6 +390,10 @@ void GameSession::withContext(std::function<void()> const& fn) {
 }
 
 bool GameSession::begin() {
+    if (!automationAvailable()) {
+        m_error = GlobedUnavailableMessage;
+        return false;
+    }
     if (!m_level || m_closed || m_layer) return false;
     m_savedGameplayActive = gameplayActiveFlag();
     Context context(*this);
@@ -863,9 +875,8 @@ void GameSession::setPresentation(bool visible) {
     }
 }
 
-// Session reuse across popup opens and retries. Creating and destroying a
-// hidden PlayLayer inside a button click is what causes the freeze, so the
-// LevelInfoLayer hooks own the whole lifecycle instead.
+// Sessions are created only after an explicit Route Pilot action and reused
+// across retries. The level page owns their lifetime, never an idle prewarm.
 namespace {
     // Keep native resources alive until a safe main-thread teardown.
     // Do not invoke engine code from the DLL's process-detach destructors.
@@ -905,7 +916,7 @@ bool pilot::isSessionHost(CCNode* host) { return s_pageHost.data() == host; }
 CCNode* pilot::sessionHost() { return s_pageHost.data(); }
 
 std::shared_ptr<GameSession> pilot::acquireSession(GJGameLevel* level) {
-    if (shuttingDown || !level) return nullptr;
+    if (!automationAvailable() || shuttingDown || !level) return nullptr;
     if (s_session && s_sessionFingerprint == levelFingerprint(level) &&
         s_session->level() && s_session->layer()) {
         return s_session;

@@ -1,6 +1,7 @@
 #include "ui/SolverPopup.hpp"
 #include "game/GameSession.hpp"
 #include "game/Autopilot.hpp"
+#include "game/Compatibility.hpp"
 
 #include <Geode/Enums.hpp>
 #include <Geode/Geode.hpp>
@@ -56,37 +57,25 @@ class $modify(RoutePilotLevelInfo, LevelInfoLayer) {
         LevelInfoLayer::onEnterTransitionDidFinish();
         pilot::registerAutopilotPage(this);
         pilot::setSessionHost(this);
-        if (!m_level || m_level->m_levelString.empty()) return;
-        // Build the hidden simulation while the page is idle. Loading or
-        // tearing it down inside a click is what froze the game. The delay
-        // lets the enter transition finish first.
-        this->scheduleOnce(schedule_selector(RoutePilotLevelInfo::precreateSession), 0.4f);
     }
 
     void onExit() override {
-        this->unschedule(schedule_selector(RoutePilotLevelInfo::precreateSession));
         if (pilot::isSessionHost(this)) {
             pilot::releaseSessionDeferred();
             pilot::clearSessionHost(this);
-            pilot::restoreMenuAudio();
         }
         pilot::clearAutopilotPage(this);
         LevelInfoLayer::onExit();
     }
 
     void onPlay(CCObject* sender) {
-        this->unschedule(schedule_selector(RoutePilotLevelInfo::precreateSession));
-        pilot::prepareNativePlay(this);
+        pilot::onNativePlay(this);
         if (pilot::isSessionHost(this)) pilot::releaseSession();
         LevelInfoLayer::onPlay(sender);
     }
 
-    void precreateSession(float) {
-        if (!pilot::isSessionHost(this) || !m_level || m_level->m_levelString.empty()) return;
-        if (auto session = pilot::acquireSession(m_level)) {
-            session->quiesce();
-            pilot::restoreMenuAudio();
-        }
+    void playStep3() {
+        pilot::autopilotNativePlayStep(this, [this] { LevelInfoLayer::playStep3(); });
     }
 
     void addAutoSolveEntry() {
@@ -129,6 +118,10 @@ class $modify(RoutePilotLevelInfo, LevelInfoLayer) {
     }
 
     void onAutoSolve(CCObject*) {
+        if (!pilot::automationAvailable()) {
+            FLAlertLayer::create("Route Pilot", pilot::GlobedUnavailableMessage, "OK")->show();
+            return;
+        }
         // The LevelInfoLayer may replace its level when a download finishes.
         if (!m_level || m_level->m_levelString.empty()) {
             FLAlertLayer::create(

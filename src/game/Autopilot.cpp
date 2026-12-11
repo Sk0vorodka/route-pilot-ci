@@ -1,6 +1,7 @@
 #include "Autopilot.hpp"
 #include "GameSession.hpp"
 #include "DebugOverlay.hpp"
+#include "Compatibility.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/PlayerObject.hpp>
@@ -39,6 +40,7 @@ namespace {
     auto& s_ready = *new std::optional<Prepared>;
     auto& s_armed = *new std::optional<Prepared>;
     auto& s_controller = *new std::unique_ptr<Controller>;
+    NativeLaunchRequest s_launchRequest;
     // Record policy belongs to the whole claimed native scene, not just the
     // active controller: completion, death and native quit must not change it.
     PlayLayer* s_statsLayer = nullptr;
@@ -91,6 +93,7 @@ void registerAutopilotPage(LevelInfoLayer* page) {
     ++s_generation;
     s_ready.reset();
     s_armed.reset();
+    s_launchRequest.cancel();
 }
 
 void clearAutopilotPage(LevelInfoLayer* expected) {
@@ -99,9 +102,16 @@ void clearAutopilotPage(LevelInfoLayer* expected) {
     ++s_generation;
     s_ready.reset();
     s_armed.reset();
+    s_launchRequest.cancel();
 }
 
 bool readyRoute(GJGameLevel* level, SavedRoute const& route, PlayLayer const* studyLayer) {
+    if (!automationAvailable()) {
+        s_ready.reset();
+        s_armed.reset();
+        s_launchRequest.cancel();
+        return false;
+    }
     if (!s_page || !level || !route.seed || s_page->m_level != level || !isSessionHost(s_page) ||
         level->m_levelString.empty() || route.fingerprint != levelFingerprint(level)) return false;
     if (!studyLayer) return false;
@@ -115,35 +125,72 @@ bool readyRoute(GJGameLevel* level, SavedRoute const& route, PlayLayer const* st
     return true;
 }
 
-bool launchPreparedRoute(CCObject* sender) {
-    if (!s_ready || !s_page || !isSessionHost(s_page) || s_page->m_isBusy ||
-        s_ready->generation != s_generation || s_page->m_level != s_ready->level ||
-        s_ready->route.fingerprint != levelFingerprint(s_page->m_level)) {
+namespace {
+bool armPreparedRoute(LevelInfoLayer* page) {
+    s_armed.reset();
+    if (!automationAvailable() || !s_ready || !page || s_page != page || !isSessionHost(page) || page->m_isBusy ||
+        s_ready->generation != s_generation || s_ready->level != page->m_level ||
+        s_ready->route.fingerprint != levelFingerprint(page->m_level)) {
         s_ready.reset();
+        return false;
+    }
+    s_armed = std::move(s_ready);
+    s_ready.reset();
+    return true;
+}
+}
+
+bool launchPreparedRoute(CCObject* sender) {
+    if (!automationAvailable() || !s_ready || !s_page) {
+        s_ready.reset();
+        s_armed.reset();
+        s_launchRequest.cancel();
         return false;
     }
     auto page = s_page; // Keep alive across the native scene transition.
     releaseSession(); // Close before PlayLayer creation changes native globals.
-    log::info("Native autopilot launch, page generation {}", s_generation);
-    page->onPlay(sender); // Native checks, download/music flow and scene creation.
-    return true;
+    bool accepted = false;
+    struct CancelIfFailed {
+        bool& accepted;
+        ~CancelIfFailed() { if (!accepted) s_armed.reset(); }
+    } cancel{accepted};
+    accepted = s_launchRequest.run(globedLoaded(), [&] {
+        // Recheck page identity after teardown. Native onPlay queues creation
+        // across several frames; claim authorization opens only in playStep3.
+        if (!armPreparedRoute(page)) return false;
+        log::info("Native autopilot launch, page generation {}", s_generation);
+        page->onPlay(sender); // Native checks, download/music flow and scene creation.
+        // A warning/download that did not start native loading is not an
+        // accepted autoplay request. Its later confirmation stays manual.
+        return page->m_isBusy;
+    });
+    return accepted;
 }
 
-void prepareNativePlay(LevelInfoLayer* page) {
-    s_armed.reset();
-    if (!s_ready || !page || s_page != page || !isSessionHost(page) || page->m_isBusy ||
-        s_ready->generation != s_generation || s_ready->level != page->m_level ||
-        s_ready->route.fingerprint != levelFingerprint(page->m_level)) {
-        s_ready.reset();
-        return;
+void onNativePlay(LevelInfoLayer* page) {
+    if (s_page != page) return;
+    s_launchRequest.onPlay();
+    if (!s_launchRequest.pending()) s_armed.reset();
+}
+
+void autopilotNativePlayStep(LevelInfoLayer* page, std::function<void()> const& createScene) {
+    // This native stage creates the real PlayLayer, after onPlay's queued
+    // actions. Unrelated scenes and ordinary Play never receive claim access.
+    if (!automationAvailable() || !s_armed || !page || s_page != page || !isSessionHost(page) ||
+        s_armed->generation != s_generation || s_armed->level != page->m_level ||
+        s_armed->route.fingerprint != levelFingerprint(page->m_level)) {
+        s_launchRequest.cancel();
     }
-    s_armed = std::move(s_ready);
-    s_ready.reset();
+    struct Disarm {
+        ~Disarm() { s_armed.reset(); }
+    } disarm;
+    if (!s_launchRequest.claimDuring(globedLoaded(), createScene)) createScene();
 }
 
 void disarmAutopilot(char const* reason) {
     s_ready.reset();
     s_armed.reset();
+    s_launchRequest.cancel();
     stop(reason, false);
 }
 
@@ -181,6 +228,10 @@ bool withNativeResetSeed(PlayLayer* layer, std::uint64_t seed,
 }
 
 bool claimAutopilot(PlayLayer* layer, GJGameLevel* level) {
+    if (!s_launchRequest.mayClaim(globedLoaded())) {
+        s_armed.reset();
+        return false;
+    }
     if (GameSession::constructing() || !s_armed) return false;
     auto prepared = std::move(*s_armed);
     s_armed.reset(); // One shot: even a nonmatching real init cannot retain it.
