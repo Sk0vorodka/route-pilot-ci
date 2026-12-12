@@ -825,9 +825,30 @@ void GameSession::onDeath(PlayerObject* player, GameObject* object) {
                 player ? player->getPositionX() : 0.f, player ? player->getPositionY() : 0.f,
                 player ? playerMode(player) : 255u);
         } else {
-            log::info("Route Pilot sim death #{} at tick {}: no kill object; player ({:.1f}, {:.1f}).",
+            // Without a kill object, the nearest objects tell whether this was
+            // a collision or a bounds/logic death.
+            std::string nearby;
+            if (m_layer && m_layer->m_objects && player) {
+                const auto px = player->getPositionX();
+                const auto py = player->getPositionY();
+                int listed = 0;
+                for (auto candidate : CCArrayExt<GameObject*>(m_layer->m_objects)) {
+                    if (!candidate) continue;
+                    const auto ox = candidate->getPositionX();
+                    const auto oy = candidate->getPositionY();
+                    if (std::abs(ox - px) > 45.f || std::abs(oy - py) > 45.f) continue;
+                    nearby += listed == 0 ? " near" : "";
+                    nearby += " " + std::to_string(candidate->m_objectID) + "(" +
+                              std::to_string(static_cast<int>(ox)) + "," +
+                              std::to_string(static_cast<int>(oy)) + ",type" +
+                              std::to_string(static_cast<int>(candidate->m_objectType)) + ")";
+                    if (++listed == 6) break;
+                }
+            }
+            log::info("Route Pilot sim death #{} at tick {}: no kill object; player ({:.1f}, {:.1f}) mode {}{}.",
                 m_deathLogs, m_tick,
-                player ? player->getPositionX() : 0.f, player ? player->getPositionY() : 0.f);
+                player ? player->getPositionX() : 0.f, player ? player->getPositionY() : 0.f,
+                player ? playerMode(player) : 255u, nearby);
         }
     }
     m_dead = true;

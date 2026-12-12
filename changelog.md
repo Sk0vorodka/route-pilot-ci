@@ -1,3 +1,7 @@
+# v0.10.24
+
+* Deaths reported without a kill object now log the nearest objects with their IDs, positions and types, so a frontier death at a wall, a spike or in open space can be told apart from the log alone.
+
 # v0.10.23
 
 * Search and Self Test now work while Globed is loaded: Globed's hooks are suspended for the lifetime of the hidden simulation and restored afterwards, using only Geode's public hook API, so it works with the standard Globed too. If the game dies in between, they stay off until the next launch, which the log reports.
