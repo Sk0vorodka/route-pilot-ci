@@ -11,13 +11,20 @@ inline bool globedLoaded() {
     return geode::Loader::get()->isModLoaded("dankmeme.globed2");
 }
 
+/// Search and Self Test work with Globed loaded: its hooks are suspended while
+/// the hidden simulation exists (see HookSuspension).
 inline bool automationAvailable() {
+    return true;
+}
+
+/// Native autoplay runs the real level with Globed active, which is not
+/// supported yet.
+inline bool autoplayAvailable() {
     return automationAllowed(globedLoaded());
 }
 
 inline constexpr char GlobedUnavailableMessage[] =
-    "Route Pilot search, Self Test and autoplay are unavailable while Globed is loaded. "
-    "For offline use, disable Globed in Geode and restart the game. "
-    "Disconnecting is not enough.";
+    "Native autoplay is unavailable while Globed is loaded. Search and Self Test work with it. "
+    "For autoplay, disable Globed in Geode and restart the game. Disconnecting is not enough.";
 
 } // namespace pilot

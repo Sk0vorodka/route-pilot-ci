@@ -106,7 +106,7 @@ void clearAutopilotPage(LevelInfoLayer* expected) {
 }
 
 bool readyRoute(GJGameLevel* level, SavedRoute const& route, PlayLayer const* studyLayer) {
-    if (!automationAvailable()) {
+    if (!autoplayAvailable()) {
         s_ready.reset();
         s_armed.reset();
         s_launchRequest.cancel();
@@ -128,7 +128,7 @@ bool readyRoute(GJGameLevel* level, SavedRoute const& route, PlayLayer const* st
 namespace {
 bool armPreparedRoute(LevelInfoLayer* page) {
     s_armed.reset();
-    if (!automationAvailable() || !s_ready || !page || s_page != page || !isSessionHost(page) || page->m_isBusy ||
+    if (!autoplayAvailable() || !s_ready || !page || s_page != page || !isSessionHost(page) || page->m_isBusy ||
         s_ready->generation != s_generation || s_ready->level != page->m_level ||
         s_ready->route.fingerprint != levelFingerprint(page->m_level)) {
         s_ready.reset();
@@ -141,7 +141,7 @@ bool armPreparedRoute(LevelInfoLayer* page) {
 }
 
 bool launchPreparedRoute(CCObject* sender) {
-    if (!automationAvailable() || !s_ready || !s_page) {
+    if (!autoplayAvailable() || !s_ready || !s_page) {
         s_ready.reset();
         s_armed.reset();
         s_launchRequest.cancel();
@@ -176,7 +176,7 @@ void onNativePlay(LevelInfoLayer* page) {
 void autopilotNativePlayStep(LevelInfoLayer* page, std::function<void()> const& createScene) {
     // This native stage creates the real PlayLayer, after onPlay's queued
     // actions. Unrelated scenes and ordinary Play never receive claim access.
-    if (!automationAvailable() || !s_armed || !page || s_page != page || !isSessionHost(page) ||
+    if (!autoplayAvailable() || !s_armed || !page || s_page != page || !isSessionHost(page) ||
         s_armed->generation != s_generation || s_armed->level != page->m_level ||
         s_armed->route.fingerprint != levelFingerprint(page->m_level)) {
         s_launchRequest.cancel();

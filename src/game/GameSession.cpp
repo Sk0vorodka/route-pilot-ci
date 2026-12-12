@@ -325,6 +325,7 @@ void GameSession::close() {
     m_closed = true;
     m_ready = false;
     if (!m_layer && !m_host) {
+        m_hookSuspension.reset();
         m_scheduler = nullptr;
         m_actions = nullptr;
         m_level = nullptr;
@@ -363,6 +364,8 @@ void GameSession::close() {
         m_host = nullptr;
         m_entered = false;
     }
+    // The hidden level is gone, so other mods may run again.
+    m_hookSuspension.reset();
     m_scheduler = nullptr;
     m_actions = nullptr;
     m_level = nullptr;
@@ -395,6 +398,9 @@ bool GameSession::begin() {
         return false;
     }
     if (!m_level || m_closed || m_layer) return false;
+    // Other mods' hooks expect the real level; keep them out of the hidden one
+    // from before it is created until it is torn down.
+    m_hookSuspension.emplace();
     m_savedGameplayActive = gameplayActiveFlag();
     Context context(*this);
     LocalPool pool;

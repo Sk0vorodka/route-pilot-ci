@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(RoutePilot VERSION 0.10.22 LANGUAGES CXX)
+project(RoutePilot VERSION 0.10.23 LANGUAGES CXX)
 
 option(PILOT_TESTS_ONLY "Build the standalone search tests without the Geode SDK" OFF)
 

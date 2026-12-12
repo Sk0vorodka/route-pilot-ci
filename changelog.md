@@ -1,3 +1,8 @@
+# v0.10.23
+
+* Search and Self Test now work while Globed is loaded: Globed's hooks are suspended for the lifetime of the hidden simulation and restored afterwards, using only Geode's public hook API, so it works with the standard Globed too. If the game dies in between, they stay off until the next launch, which the log reports.
+* Native autoplay stays unavailable with Globed loaded, because it plays the real level with Globed active; the message now says exactly that.
+
 # v0.10.22
 
 * Removed automatic hidden PlayLayer prewarming on level-page entry. Simulation starts only after an explicit Route Pilot action; an ordinary page exit no longer restores audio without a simulation.

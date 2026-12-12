@@ -4,8 +4,10 @@
 #include <Geode/binding/GJGameLevel.hpp>
 #include <Geode/binding/PlayLayer.hpp>
 #include "core/Search.hpp"
+#include "game/ModCoexistence.hpp"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -75,6 +77,8 @@ private:
     geode::Ref<cocos2d::CCActionManager> m_actions;
     // The isolated host is never a page or a replay's owning node.
     geode::Ref<cocos2d::CCNode> m_host;
+    // Keeps other mods' hooks out of the hidden level while it exists.
+    std::optional<HookSuspension> m_hookSuspension;
     std::string m_error;
     // reset()/restore() clear m_error for ordinary retries, but a repeatedly
     // failing simulation must stay visible to the popup as a fatal error.
