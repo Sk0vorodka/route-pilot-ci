@@ -4,7 +4,7 @@ Route Pilot looks for a normal-mode input route on the level page, checks that r
 
 Search uses a hidden copy of the level, created only after an explicit Route Pilot action. Opening a level page does not prewarm a simulation. The copy has level ID 0 and does not write attempts, completions, coins, or leaderboard progress. Playback follows the verified presses. **Save records during autoplay** is off by default; turn it on only if a finished playback should count like a normal attempt.
 
-Search and Self Test also work while Globed is loaded: Globed's hooks are suspended for the hidden simulation and restored afterwards. Only native autoplay stays unavailable with Globed, because it plays the real level; disable Globed in Geode and restart the game for that. Ordinary manual play with both mods always works.
+Search and Self Test also work while Globed is loaded: Globed's hooks are suspended for the hidden simulation and restored afterwards. Native autoplay is allowed too: it plays the real level, so other Globed players see you and progress may be saved as in ordinary play.
 
 ## How to use it
 

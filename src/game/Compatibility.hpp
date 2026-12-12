@@ -14,17 +14,16 @@ inline bool globedLoaded() {
 /// Search and Self Test work with Globed loaded: its hooks are suspended while
 /// the hidden simulation exists (see HookSuspension).
 inline bool automationAvailable() {
-    return true;
+    return automationAllowed(globedLoaded());
 }
 
-/// Native autoplay runs the real level with Globed active, which is not
-/// supported yet.
+/// Native autoplay plays the real level, so Globed sees it like ordinary play
+/// and the other players see the player.
 inline bool autoplayAvailable() {
     return automationAllowed(globedLoaded());
 }
 
 inline constexpr char GlobedUnavailableMessage[] =
-    "Native autoplay is unavailable while Globed is loaded. Search and Self Test work with it. "
-    "For autoplay, disable Globed in Geode and restart the game. Disconnecting is not enough.";
+    "Route Pilot automation is unavailable while Globed is loaded.";
 
 } // namespace pilot

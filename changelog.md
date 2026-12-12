@@ -1,7 +1,7 @@
 # v0.10.23
 
 * Search and Self Test now work while Globed is loaded: Globed's hooks are suspended for the lifetime of the hidden simulation and restored afterwards, using only Geode's public hook API, so it works with the standard Globed too. If the game dies in between, they stay off until the next launch, which the log reports.
-* Native autoplay stays unavailable with Globed loaded, because it plays the real level with Globed active; the message now says exactly that.
+* Native autoplay is allowed with Globed loaded as well: it plays the real level, so other players see you, and the game may save progress like in ordinary play.
 
 # v0.10.22
 

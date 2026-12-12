@@ -4,8 +4,12 @@
 
 namespace pilot {
 
-constexpr bool automationAllowed(bool globedLoaded) noexcept {
-    return !globedLoaded;
+/// Globed no longer blocks automation: its hooks are suspended while the
+/// hidden simulation runs, and native autoplay plays the real level where
+/// Globed is meant to see the player. Kept as the single policy point in case
+/// a combination turns out to be unsafe again.
+constexpr bool automationAllowed(bool /*globedLoaded*/) noexcept {
+    return true;
 }
 
 // Native onPlay queues the actual scene creation for a later playStep3.

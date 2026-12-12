@@ -36,12 +36,13 @@ int main() {
         check(prepared && manualPlays == 2 && autoplayClaims == 0,
             "ordinary Play remains manual with a prepared route");
 
-        check(automationAllowed(false), "offline automation available without Globed");
-        check(!automationAllowed(true), "loaded Globed blocks automation");
-        check(!request.run(true, [&] { ordinaryPlay(true); return true; }),
-            "Globed blocks explicit autoplay before the native launch callback");
-        check(prepared && manualPlays == 2 && autoplayClaims == 0,
-            "a blocked request has no native launch side effects");
+        check(automationAllowed(false), "automation available without Globed");
+        check(automationAllowed(true), "loaded Globed no longer blocks automation");
+        check(request.run(true, [&] { ordinaryPlay(true); return true; }),
+            "explicit autoplay is accepted with Globed loaded");
+        check(prepared && manualPlays == 3 && autoplayClaims == 0,
+            "ordinary Play inside the request stays manual");
+        request.cancel();
 
         check(request.run(false, [&] {
             request.onPlay();
@@ -55,12 +56,12 @@ int main() {
             "request survives native action delay without authorizing unrelated init");
         check(prepared && autoplayClaims == 0, "queued loading does not claim early");
         check(request.claimDuring(false, [&] {
-            check(!request.mayClaim(true), "Globed also blocks a claim in the creation step");
+            check(request.mayClaim(true), "Globed does not block a claim in the creation step");
             check(!request.claimDuring(false, [] {}), "nested creation scopes are rejected");
             nativeInit(false);
             nativeInit(false);
         }), "the queued native creation gets the explicit claim scope");
-        check(!prepared && autoplayClaims == 1 && manualPlays == 3,
+        check(!prepared && autoplayClaims == 1 && manualPlays == 4,
             "only the explicit launch claims the prepared route");
         check(!request.pending() && !request.mayClaim(false),
             "native creation consumes the request and revokes claim access");
@@ -96,10 +97,10 @@ int main() {
         }
         check(!request.claimDuring(false, [] {}), "creation failure cannot arm later manual Play");
 
-        check(request.run(false, [] { return true; }), "queue before Globed check at creation");
-        check(!request.claimDuring(true, [] { throw std::runtime_error("blocked callback ran"); }),
-            "loaded Globed blocks the native creation claim callback");
-        check(!request.pending() && !request.mayClaim(false), "blocked creation consumes stale request");
+        check(request.run(false, [] { return true; }), "queue before a claim with Globed loaded");
+        check(request.claimDuring(true, [] {}),
+            "loaded Globed no longer blocks the native creation claim");
+        check(!request.pending() && !request.mayClaim(false), "creation consumes the request");
         check(request.run(false, [] { return true; }), "queue before page exit");
         request.cancel();
         check(!request.claimDuring(false, [] {}), "page exit cancels queued authorization");
