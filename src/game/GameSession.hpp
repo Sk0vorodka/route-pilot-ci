@@ -92,6 +92,8 @@ private:
     std::uint32_t m_tickLogs = 0;
     bool m_stepping = false;
     std::uint32_t m_deathLogs = 0;
+    // Furthest tick whose death was logged in detail.
+    std::uint32_t m_deathDetailTick = 0;
     DeathTrace m_lastDeath;
     bool m_savedGameplayActive = false;
     bool m_ready = false;

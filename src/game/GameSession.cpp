@@ -813,14 +813,18 @@ bool GameSession::restore(std::shared_ptr<Snapshot> const& base) {
 }
 
 void GameSession::onDeath(PlayerObject* player, GameObject* object) {
-    // Log the first deaths of a session with enough detail to diagnose
-    // instant deaths at the spawn without running the game locally.
-    if (m_deathLogs < 3) {
-        ++m_deathLogs;
+    ++m_deathLogs;
+    // step() increments m_tick after the update that caused this death.
+    const std::uint32_t tick = m_stepping ? m_tick + 1 : m_tick;
+    // Log the first deaths and every death that gets further than all before,
+    // with enough detail to diagnose them from the log alone.
+    const bool detailed = m_deathLogs <= 3 || tick > m_deathDetailTick;
+    if (tick > m_deathDetailTick) m_deathDetailTick = tick;
+    if (detailed) {
         auto const anticheat = object && m_layer && object == m_layer->m_anticheatSpike;
         if (object) {
             log::info("Route Pilot sim death #{} at tick {}: object {}{} at ({:.1f}, {:.1f}); player ({:.1f}, {:.1f}) mode {}.",
-                m_deathLogs, m_tick, object->m_objectID, anticheat ? " (anticheat)" : "",
+                m_deathLogs, tick, object->m_objectID, anticheat ? " (anticheat)" : "",
                 object->getPositionX(), object->getPositionY(),
                 player ? player->getPositionX() : 0.f, player ? player->getPositionY() : 0.f,
                 player ? playerMode(player) : 255u);
@@ -846,7 +850,7 @@ void GameSession::onDeath(PlayerObject* player, GameObject* object) {
                 }
             }
             log::info("Route Pilot sim death #{} at tick {}: no kill object; player ({:.1f}, {:.1f}) mode {}{}.",
-                m_deathLogs, m_tick,
+                m_deathLogs, tick,
                 player ? player->getPositionX() : 0.f, player ? player->getPositionY() : 0.f,
                 player ? playerMode(player) : 255u, nearby);
         }
@@ -855,8 +859,7 @@ void GameSession::onDeath(PlayerObject* player, GameObject* object) {
     m_layer->m_playerDied = true;
     if (player) player->m_isDead = true;
     m_lastDeath.valid = true;
-    // step() increments m_tick after the update that caused this death.
-    m_lastDeath.tick = m_stepping ? m_tick + 1 : m_tick;
+    m_lastDeath.tick = tick;
     if (player) {
         m_lastDeath.x = player->getPositionX();
         m_lastDeath.y = player->getPositionY();

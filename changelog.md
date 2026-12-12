@@ -1,3 +1,7 @@
+# v0.10.25
+
+* The death detail (nearest objects with IDs, positions and types) is now logged for every death that gets further than all before, not just the first three, so frontier deaths of a long search can be read from the log. The stall warning's last death tick matches those lines.
+
 # v0.10.24
 
 * Deaths reported without a kill object now log the nearest objects with their IDs, positions and types, so a frontier death at a wall, a spike or in open space can be told apart from the log alone.
