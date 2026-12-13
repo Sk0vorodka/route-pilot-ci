@@ -111,6 +111,8 @@ struct SearchSettings {
     bool hillFromRepair = false; // Seed hill from the best repair prefix instead of tick zero.
     std::size_t maxRepairAttempts = 4096; // Total attempts; queued candidates are capped separately.
     std::uint32_t maxRepairPrefixTicks = 8192; // Long-route solvers can raise this to 32768.
+    std::uint32_t repairWindowTicks = 512; // How far before a death a repair may edit inputs.
+    std::size_t maxRepairBacktracks = 4; // Checkpoint restores before the local repair gives up.
     std::vector<std::uint32_t> actionTicks = {1, 2, 4, 8, 16, 32};
     std::size_t beamWidth = 12; // Retained states per progress bucket.
     std::size_t progressBuckets = 16; // Equal bands across [0, 100].

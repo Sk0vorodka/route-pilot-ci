@@ -323,6 +323,10 @@ void SolverPopup::startBeamSearch(char const* detail, Route seed) {
     settings.repairWarmStart = true;
     settings.hillFromRepair = true;
     settings.maxRepairPrefixTicks = 32768;
+    settings.repairWindowTicks = static_cast<std::uint32_t>(
+        std::clamp(Mod::get()->getSettingValue<int>("repair-window"), 128, 4096));
+    settings.maxRepairBacktracks = static_cast<std::size_t>(
+        std::clamp(Mod::get()->getSettingValue<int>("repair-backtracks"), 0, 64));
     settings.seedRoute = std::move(seed);
     // Longer holds cover straight-fly segments with fewer snapshot operations.
     settings.actionTicks.push_back(64);

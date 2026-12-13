@@ -4,7 +4,7 @@
         "win": "2.2091",
         "android": "2.2091"
     },
-    "version": "v0.10.25",
+    "version": "v0.10.26",
     "id": "artem.route_pilot",
     "name": "Route Pilot",
     "developer": "artem",
@@ -46,6 +46,22 @@
             "default": 256,
             "min": 32,
             "max": 2048
+        },
+        "repair-window": {
+            "type": "int",
+            "name": "Repair window (ticks)",
+            "description": "How far before a death the local repair may change inputs. A larger window can reach an earlier mistake but explores more.",
+            "default": 512,
+            "min": 128,
+            "max": 4096
+        },
+        "repair-backtracks": {
+            "type": "int",
+            "name": "Repair backtracks",
+            "description": "How many times the local repair may roll back to an earlier checkpoint before it gives up on that death.",
+            "default": 4,
+            "min": 0,
+            "max": 64
         },
         "cache-routes": {
             "type": "bool",

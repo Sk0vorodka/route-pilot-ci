@@ -1,3 +1,7 @@
+# v0.10.26
+
+* The repair window (512 ticks) and the repair backtrack limit (4) are now mod settings, so the local search around a death can be widened or made to roll back further without a rebuild.
+
 # v0.10.25
 
 * The death detail (nearest objects with IDs, positions and types) is now logged for every death that gets further than all before, not just the first three, so frontier deaths of a long search can be read from the log. The stall warning's last death tick matches those lines.

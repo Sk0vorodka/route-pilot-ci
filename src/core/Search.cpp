@@ -590,7 +590,7 @@ private:
             const auto changes = 2 + candidate % 3;
             for (std::size_t change = 0; change < changes; ++change) {
                 const bool nearDeath = (rng() % 100) < 70;
-                const auto window = std::min<std::uint32_t>(repairBestTick_, 512);
+                const auto window = std::min<std::uint32_t>(repairBestTick_, settings_.repairWindowTicks);
                 const auto start = nearDeath && repairBestTick_ > window
                     ? repairBestTick_ - window + (rng() % window)
                     : rng() % repairBestTick_;
@@ -605,7 +605,7 @@ private:
 
     bool restoreRepairCheckpoint() {
         const auto skip = repairRollbackSkips_[repairBestOutcomeKey_];
-        if (repairCheckpoints_.size() <= skip || repairBacktracks_ >= 4) return false;
+        if (repairCheckpoints_.size() <= skip || repairBacktracks_ >= settings_.maxRepairBacktracks) return false;
         ++repairRollbackSkips_[repairBestOutcomeKey_];
         const auto checkpointIndex = repairCheckpoints_.size() - 1 - skip;
         auto checkpoint = std::move(repairCheckpoints_[checkpointIndex]);
